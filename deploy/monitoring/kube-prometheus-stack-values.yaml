@@ -1,0 +1,140 @@
+# Values cho kube-prometheus-stack trên cluster 172.16.66.98 (kubeadm, 1 control-plane + 1 worker, StorageClass nfs-client).
+#
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   kubectl create ns monitoring
+#   kubectl -n monitoring create secret generic grafana-admin \
+#     --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -base64 18)"
+#   helm upgrade --install kps prometheus-community/kube-prometheus-stack -n monitoring -f kube-prometheus-stack-values.yaml
+#
+# Truy cập (NodePort, mở trên mọi node):
+#   Prometheus   http://172.16.66.98:30090
+#   Alertmanager http://172.16.66.98:30093
+#   Grafana      http://172.16.66.98:30030   (mật khẩu: kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+
+fullnameOverride: kps
+
+# kubeadm để etcd / scheduler / controller-manager / kube-proxy nghe trên 127.0.0.1: không scrape được từ pod,
+# bật sẽ chỉ sinh cảnh báo TargetDown giả. Tắt cả scrape lẫn rule tương ứng.
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+defaultRules:
+  rules:
+    etcd: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeControllerManager: false
+    kubeProxy: false
+
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 30090
+  prometheusSpec:
+    retention: 15d
+    retentionSize: 18GB
+    resources:
+      requests: { cpu: 200m, memory: 1Gi }
+      limits: { memory: 3Gi }
+    # Nhận ServiceMonitor / PodMonitor / PrometheusRule ở mọi namespace, không cần label release của Helm.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: nfs-client
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+
+alertmanager:
+  service:
+    type: NodePort
+    nodePort: 30093
+  alertmanagerSpec:
+    retention: 120h
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 256Mi }
+    # Nhận AlertmanagerConfig ở mọi namespace.
+    alertmanagerConfigSelector: {}
+    alertmanagerConfigNamespaceSelector: {}
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: nfs-client
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 2Gi
+    # Token nguồn của Alert Aggregation, mount tại /etc/alertmanager/secrets/alert-aggregation-webhook/token.
+    #   kubectl -n monitoring create secret generic alert-aggregation-webhook --from-literal=token=<token của nguồn>
+    secrets:
+      - alert-aggregation-webhook
+  # Mọi cảnh báo gửi về Alert Aggregation (backend chạy trong cluster); Watchdog / InfoInhibitor giữ ở "null".
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: alert-aggregation
+      group_by: ["namespace", "alertname"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - receiver: "null"
+          matchers: ['alertname = "Watchdog"']
+        - receiver: "null"
+          matchers: ['alertname = "InfoInhibitor"']
+    receivers:
+      - name: "null"
+      - name: alert-aggregation
+        webhook_configs:
+          - url: http://alert-api.alert-aggregation.svc:5000/api/webhook/alertmanager
+            send_resolved: true
+            http_config:
+              authorization:
+                credentials_file: /etc/alertmanager/secrets/alert-aggregation-webhook/token
+    inhibit_rules:
+      - source_matchers: ['severity = "critical"']
+        target_matchers: ['severity =~ "warning|info"']
+        equal: ["namespace", "alertname"]
+      - source_matchers: ['severity = "warning"']
+        target_matchers: ['severity = "info"']
+        equal: ["namespace", "alertname"]
+      - source_matchers: ['alertname = "InfoInhibitor"']
+        target_matchers: ['severity = "info"']
+        equal: ["namespace"]
+
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  service:
+    type: NodePort
+    nodePort: 30030
+  persistence:
+    enabled: true
+    storageClassName: nfs-client
+    size: 5Gi
+  defaultDashboardsTimezone: Asia/Ho_Chi_Minh
+
+prometheus-node-exporter:
+  # Node worker 172.16.66.100 đã có tiến trình khác giữ cổng 9100 trên host: dùng 9101.
+  service:
+    port: 9101
+    targetPort: 9101
+  # Chạy cả trên control-plane để có metrics máy chủ của cả 2 node.
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
