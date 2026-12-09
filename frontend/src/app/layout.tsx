@@ -33,12 +33,8 @@ export const metadata: Metadata = {
   title: { template: '%s | Alert Aggregation', default: 'Alert Aggregation' },
   description: 'Tập trung, tổng hợp và quản lý cảnh báo từ các Alertmanager (VM, OpenShift).',
   robots: { index: false, follow: false },
-  icons: [
-    { rel: 'icon', url: '/favicon/favicon.ico' },
-    { rel: 'icon', type: 'image/png', sizes: '16x16', url: '/favicon/favicon-16x16.png' },
-    { rel: 'icon', type: 'image/png', sizes: '32x32', url: '/favicon/favicon-32x32.png' },
-    { rel: 'apple-touch-icon', sizes: '180x180', url: '/favicon/apple-touch-icon.png' },
-  ],
+  // Không dùng favicon: icon rỗng để trình duyệt không tự tải /favicon.ico.
+  icons: { icon: 'data:,' },
 };
 
 type Props = {
