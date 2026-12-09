@@ -1,0 +1,51 @@
+# Môi trường dev đầy đủ: Postgres + alert-api (Rust) + frontend (Next.js).
+#   docker compose up -d --build        → http://localhost:3000 (FE), http://localhost:5000 (API)
+#   docker compose up -d postgres       → chỉ DB, chạy BE / FE bằng cargo run / pnpm dev
+# Giá trị bí mật dưới đây chỉ dùng cho máy dev; đổi qua file .env cạnh file này.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: alert
+      POSTGRES_PASSWORD: alert
+      POSTGRES_DB: alert_aggregation
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alert -d alert_aggregation"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Postgres: postgres://alert:alert@postgres:5432/alert_aggregation
+      Jwt__Secret: ${JWT_SECRET:-dev-only-secret-change-me-0123456789abcdef}
+      Admin__Email: ${ADMIN_EMAIL:-admin@local.dev}
+      Admin__Password: ${ADMIN_PASSWORD:-admin123}
+      RUST_LOG: info,sqlx=warn
+    ports:
+      - "5000:5000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Next rewrites /api/* → backend (ghi vào bản build).
+        BACKEND_URL: http://backend:5000
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:

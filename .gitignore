@@ -1,0 +1,11 @@
+# Backend
+backend/target/
+
+# Môi trường
+.env
+.env.local
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store

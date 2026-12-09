@@ -1,0 +1,57 @@
+//! Lỗi API → JSON `{ status, message }` (frontend đọc `message`).
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
+
+#[derive(Debug)]
+pub enum AppError {
+    BadRequest(String),
+    Unauthorized(String),
+    Forbidden,
+    NotFound(String),
+    Conflict(String),
+    Internal(anyhow::Error),
+}
+
+pub type AppResult<T> = Result<T, AppError>;
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            AppError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, m),
+            AppError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "Bạn không có quyền thực hiện thao tác này.".to_owned(),
+            ),
+            AppError::NotFound(m) => (StatusCode::NOT_FOUND, m),
+            AppError::Conflict(m) => (StatusCode::CONFLICT, m),
+            AppError::Internal(error) => {
+                tracing::error!(error = ?error, "internal error");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Lỗi hệ thống.".to_owned())
+            }
+        };
+        (status, Json(json!({ "status": status.as_u16(), "message": message }))).into_response()
+    }
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(error: sqlx::Error) -> Self {
+        if matches!(error, sqlx::Error::RowNotFound) {
+            return AppError::NotFound("Không tìm thấy.".to_owned());
+        }
+        if let sqlx::Error::Database(db) = &error {
+            if db.is_unique_violation() {
+                return AppError::Conflict("Dữ liệu đã tồn tại.".to_owned());
+            }
+        }
+        AppError::Internal(error.into())
+    }
+}
+
+impl From<anyhow::Error> for AppError {
+    fn from(error: anyhow::Error) -> Self {
+        AppError::Internal(error)
+    }
+}

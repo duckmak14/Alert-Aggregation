@@ -1,0 +1,87 @@
+'use client';
+
+import { useMemo, useState, useEffect, useCallback } from 'react';
+
+import axios, { endpoints } from 'src/utils/axios';
+
+import { CONFIG } from 'src/config-global';
+
+import { AuthContext } from './auth-context';
+import type { AuthUser, AuthStateType } from '../../types';
+import { setSession, STORAGE_KEY, isValidToken } from './utils';
+
+// ----------------------------------------------------------------------
+// Đăng nhập JWT tối giản: POST /api/auth/login → { accessToken, user }, GET /api/auth/me khi tải lại trang.
+// Hợp đồng API sẽ chốt khi dựng backend.
+// ----------------------------------------------------------------------
+
+const DEV_USER: AuthUser = {
+  id: 'dev',
+  email: 'dev@localhost',
+  displayName: 'Dev User',
+  roles: ['Admin'],
+};
+
+type Props = {
+  children: React.ReactNode;
+};
+
+export function AuthProvider({ children }: Props) {
+  const [state, setState] = useState<AuthStateType>({ loading: true, user: null });
+
+  const initialize = useCallback(async () => {
+    if (CONFIG.auth.skip) {
+      setState({ loading: false, user: DEV_USER });
+      return;
+    }
+
+    try {
+      const accessToken = sessionStorage.getItem(STORAGE_KEY);
+      if (isValidToken(accessToken)) {
+        setSession(accessToken);
+        const res = await axios.get<AuthUser>(endpoints.auth.me);
+        setState({ loading: false, user: res.data });
+        return;
+      }
+    } catch (error) {
+      console.error(error);
+    }
+    setSession(null);
+    setState({ loading: false, user: null });
+  }, []);
+
+  useEffect(() => {
+    initialize();
+  }, [initialize]);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const res = await axios.post<{ accessToken: string; user: AuthUser }>(endpoints.auth.login, {
+      email,
+      password,
+    });
+    setSession(res.data.accessToken);
+    setState({ loading: false, user: res.data.user });
+  }, []);
+
+  const logout = useCallback(async () => {
+    setSession(null);
+    setState({ loading: false, user: CONFIG.auth.skip ? DEV_USER : null });
+  }, []);
+
+  const status = state.loading ? 'loading' : state.user ? 'authenticated' : 'unauthenticated';
+
+  const value = useMemo(
+    () => ({
+      user: state.user,
+      method: 'jwt' as const,
+      loading: status === 'loading',
+      authenticated: status === 'authenticated',
+      unauthenticated: status === 'unauthenticated',
+      login,
+      logout,
+    }),
+    [state.user, status, login, logout]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}

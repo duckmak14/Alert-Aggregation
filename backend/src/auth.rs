@@ -1,0 +1,124 @@
+//! JWT (HS256) cho người dùng giao diện, token webhook cho nguồn Alertmanager.
+use crate::config::JwtConfig;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+use axum::extract::FromRequestParts;
+use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
+use axum::http::HeaderMap;
+use chrono::Utc;
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Claims {
+    pub sub: Uuid,
+    pub email: String,
+    pub name: String,
+    pub roles: Vec<String>,
+    pub iss: String,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+pub struct Jwt {
+    encoding: EncodingKey,
+    decoding: DecodingKey,
+    validation: Validation,
+    issuer: String,
+    expiration_minutes: i64,
+}
+
+impl Jwt {
+    pub fn new(config: &JwtConfig) -> Self {
+        let mut validation = Validation::new(Algorithm::HS256);
+        validation.set_issuer(&[config.issuer.as_str()]);
+        validation.validate_aud = false;
+        Self {
+            encoding: EncodingKey::from_secret(config.secret.as_bytes()),
+            decoding: DecodingKey::from_secret(config.secret.as_bytes()),
+            validation,
+            issuer: config.issuer.clone(),
+            expiration_minutes: config.expiration_minutes,
+        }
+    }
+
+    pub fn issue(&self, id: Uuid, email: &str, name: &str, roles: &[String]) -> AppResult<String> {
+        let now = Utc::now().timestamp();
+        let claims = Claims {
+            sub: id,
+            email: email.to_owned(),
+            name: name.to_owned(),
+            roles: roles.to_vec(),
+            iss: self.issuer.clone(),
+            iat: now,
+            exp: now + self.expiration_minutes * 60,
+        };
+        jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)
+            .map_err(|e| AppError::Internal(e.into()))
+    }
+
+    pub fn decode(&self, token: &str) -> AppResult<Claims> {
+        jsonwebtoken::decode::<Claims>(token, &self.decoding, &self.validation)
+            .map(|data| data.claims)
+            .map_err(|_| AppError::Unauthorized("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.".to_owned()))
+    }
+}
+
+/// `Authorization: Bearer <token>`.
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
+/// Token webhook lưu dạng SHA-256 (hex): lộ DB không lộ token.
+pub fn hash_token(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Token webhook mới: "am_" + 64 ký tự hex (hai UUID v4 ~ 244 bit ngẫu nhiên).
+pub fn generate_token() -> String {
+    format!("am_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+// ----------------------------------------------------------------------
+
+/// Người dùng đang đăng nhập (đọc từ JWT). Thêm vào tham số handler để bắt buộc đăng nhập.
+pub struct CurrentUser {
+    pub id: Uuid,
+    pub roles: Vec<String>,
+}
+
+impl CurrentUser {
+    pub fn require_admin(&self) -> AppResult<()> {
+        if self.roles.iter().any(|r| r == "Admin") {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let token = bearer(&parts.headers)
+            .ok_or_else(|| AppError::Unauthorized("Chưa đăng nhập.".to_owned()))?;
+        let claims = state.jwt.decode(token)?;
+        Ok(Self {
+            id: claims.sub,
+            roles: claims.roles,
+        })
+    }
+}

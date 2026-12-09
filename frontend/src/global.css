@@ -1,0 +1,10 @@
+/* scrollbar */
+@import 'simplebar-react/dist/simplebar.min.css';
+
+/* lazy image */
+@import 'react-lazy-load-image-component/src/effects/blur.css';
+
+/*
+ * CSS của trình soạn thảo (quill), carousel (slick) và lightbox được import ngay trong component
+ * dùng chúng — trước đây nằm ở đây nên mọi trang (kể cả trang chủ công khai) phải tải ~70 KB CSS chặn hiển thị.
+ */
