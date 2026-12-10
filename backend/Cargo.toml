@@ -1,5 +1,5 @@
 # alert-api: backend của Alert Aggregation. Cùng nền với logistics-be (axum + sqlx + Postgres + JWT) nhưng gói trong
-# một crate vì phạm vi nhỏ: nhận webhook Alertmanager, API cảnh báo / tổng hợp / nguồn, đăng nhập.
+# một crate vì phạm vi nhỏ: nhận webhook Alertmanager, gom Alert Group, API, đăng nhập.
 [package]
 name = "alert-api"
 version = "0.1.0"
@@ -16,6 +16,7 @@ axum = "0.8"
 bcrypt = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 jsonwebtoken = "9.3"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

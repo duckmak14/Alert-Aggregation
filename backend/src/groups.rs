@@ -1,0 +1,691 @@
+//! "Groups writer": xử lý snapshot, định tuyến, gom Alert Group, vòng đời và lệnh của người dùng.
+//! Mọi thay đổi Alert Group chạy trong transaction giữ `GROUPS_LOCK` (advisory lock), nên chỉ một nơi ghi tại một thời điểm.
+use crate::alertmanager::{is_heartbeat, severity_level, severity_rank, Incoming, Labels, WebhookPayload};
+use crate::error::{AppError, AppResult};
+use crate::matchers::{self, Route};
+use anyhow::Context;
+use chrono::{DateTime, Utc};
+use serde_json::{json, Value};
+use sqlx::types::Json as DbJson;
+use sqlx::{FromRow, PgConnection, PgPool};
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+const GROUPS_LOCK: i64 = 0x0A1E_47A6;
+/// Alert vắng mặt trong snapshot của groupKey lâu chừng này (và vẫn vắng ở snapshot sau) → resolve "gone".
+const GONE_MIN_ABSENCE_MINUTES: i32 = 15;
+/// Sau khi người dùng resolve tay, alert còn firing được giữ yên chừng này rồi mới mở nhóm mới.
+const GRACE_PERIOD_MINUTES: i32 = 10;
+const SNAPSHOT_RETENTION_DAYS: i32 = 14;
+
+pub async fn lock(conn: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(GROUPS_LOCK)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+async fn timeline(
+    conn: &mut PgConnection,
+    group_id: Uuid,
+    kind: &str,
+    loud: bool,
+    actor: Option<Uuid>,
+    detail: Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO timeline_entries (alert_group_id, kind, loud, actor_id, detail) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(group_id)
+    .bind(kind)
+    .bind(loud)
+    .bind(actor)
+    .bind(DbJson(detail))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+#[derive(FromRow)]
+struct RouteRow {
+    id: Uuid,
+    name: String,
+    matchers: Vec<String>,
+    group_by: Vec<String>,
+    reopen_window_minutes: i32,
+}
+
+pub async fn load_routes(conn: &mut PgConnection) -> anyhow::Result<Vec<Route>> {
+    let rows: Vec<RouteRow> = sqlx::query_as(
+        "SELECT id, name, matchers, group_by, reopen_window_minutes FROM routes \
+         WHERE enabled OR is_default ORDER BY is_default, position, name",
+    )
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|r| {
+            Ok(Route {
+                matchers: matchers::parse_all(&r.matchers).map_err(anyhow::Error::msg)?,
+                id: r.id,
+                name: r.name,
+                group_by: r.group_by,
+                reopen_window_minutes: r.reopen_window_minutes,
+            })
+        })
+        .collect()
+}
+
+// ----------------------------------------------------------------------
+// Snapshot
+
+#[derive(FromRow)]
+pub struct SnapshotRow {
+    pub id: i64,
+    pub integration_id: Uuid,
+    pub body: String,
+}
+
+#[derive(Default, Debug)]
+pub struct Outcome {
+    pub alerts: usize,
+    pub dropped: usize,
+}
+
+#[derive(FromRow)]
+struct ExistingAlert {
+    id: Uuid,
+    status: String,
+    resolved_reason: Option<String>,
+    starts_at: DateTime<Utc>,
+    alert_group_id: Option<Uuid>,
+}
+
+#[derive(FromRow)]
+struct ResolvedAlert {
+    id: Uuid,
+    alertname: String,
+    alert_group_id: Option<Uuid>,
+}
+
+pub async fn process_snapshot(conn: &mut PgConnection, snap: &SnapshotRow) -> anyhow::Result<Outcome> {
+    let payload: WebhookPayload = serde_json::from_str(&snap.body).context("body không phải payload webhook Alertmanager")?;
+    let static_labels: DbJson<Labels> = sqlx::query_scalar("SELECT static_labels FROM integrations WHERE id = $1")
+        .bind(snap.integration_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let routes = load_routes(conn).await?;
+
+    let all_resolved = payload.all_resolved();
+    let complete = payload.truncated_alerts == 0;
+    let am_group_key = payload.group_key.clone();
+    let mut touched: BTreeSet<Uuid> = BTreeSet::new();
+    let mut listed: Vec<String> = Vec::new();
+    let mut heartbeat = false;
+    let mut outcome = Outcome::default();
+
+    for raw in payload.alerts {
+        let alert = raw.into_incoming(&static_labels.0);
+        if is_heartbeat(&alert.alertname) {
+            heartbeat |= alert.firing;
+            continue;
+        }
+        outcome.alerts += 1;
+        listed.push(alert.fingerprint.clone());
+
+        let existing: Option<ExistingAlert> = sqlx::query_as(
+            "SELECT id, status, resolved_reason, starts_at, alert_group_id FROM alerts \
+             WHERE integration_id = $1 AND fingerprint = $2 FOR UPDATE",
+        )
+        .bind(snap.integration_id)
+        .bind(&alert.fingerprint)
+        .fetch_optional(&mut *conn)
+        .await?;
+
+        match (existing, alert.firing) {
+            (None, true) => {
+                let id = insert_alert(conn, snap.integration_id, am_group_key.as_deref(), &alert).await?;
+                touched.insert(route_alert(conn, &routes, id, &alert.labels, &alert.alertname, None).await?);
+            }
+            (None, false) => outcome.dropped += 1,
+            (Some(e), true) if e.status == "firing" => {
+                refresh_alert(conn, e.id, am_group_key.as_deref(), &alert).await?;
+                match e.alert_group_id {
+                    Some(gid) => {
+                        touched.insert(gid);
+                    }
+                    // Nhóm đã bị xoá: định tuyến lại.
+                    None => {
+                        touched.insert(route_alert(conn, &routes, e.id, &alert.labels, &alert.alertname, None).await?);
+                    }
+                }
+            }
+            (Some(e), true) => {
+                // Bản gửi lại của lần firing đã được Alertmanager resolve → bỏ qua.
+                let replay = e.starts_at == alert.starts_at && e.resolved_reason.as_deref() == Some("alertmanager");
+                if replay {
+                    outcome.dropped += 1;
+                    continue;
+                }
+                refresh_alert(conn, e.id, am_group_key.as_deref(), &alert).await?;
+                touched.insert(route_alert(conn, &routes, e.id, &alert.labels, &alert.alertname, None).await?);
+            }
+            (Some(e), false) if e.status == "firing" && alert.starts_at >= e.starts_at => {
+                let resolved: Vec<ResolvedAlert> = sqlx::query_as(
+                    "UPDATE alerts SET status = 'resolved', resolved_reason = 'alertmanager', \
+                       ends_at = COALESCE($2, now()), missing_since = NULL, last_seen_at = now(), \
+                       annotations = $3 \
+                     WHERE id = $1 RETURNING id, alertname, alert_group_id",
+                )
+                .bind(e.id)
+                .bind(alert.ends_at)
+                .bind(DbJson(&alert.annotations))
+                .fetch_all(&mut *conn)
+                .await?;
+                note_resolved(conn, &resolved, "alertmanager", &mut touched).await?;
+            }
+            (Some(_), false) => outcome.dropped += 1,
+        }
+    }
+
+    if let Some(key) = am_group_key.as_deref() {
+        if all_resolved {
+            // "All alerts resolved": resolve cả alert không có tên trong danh sách.
+            let resolved: Vec<ResolvedAlert> = sqlx::query_as(
+                "UPDATE alerts SET status = 'resolved', resolved_reason = 'all_resolved', ends_at = now(), \
+                   missing_since = NULL \
+                 WHERE integration_id = $1 AND am_group_key = $2 AND status = 'firing' \
+                 RETURNING id, alertname, alert_group_id",
+            )
+            .bind(snap.integration_id)
+            .bind(key)
+            .fetch_all(&mut *conn)
+            .await?;
+            note_resolved(conn, &resolved, "all_resolved", &mut touched).await?;
+        } else if complete {
+            // Vắng mặt: đánh dấu lần đầu; vẫn vắng sau GONE_MIN_ABSENCE → resolve "gone".
+            sqlx::query(
+                "UPDATE alerts SET missing_since = COALESCE(missing_since, now()) \
+                 WHERE integration_id = $1 AND am_group_key = $2 AND status = 'firing' AND fingerprint <> ALL($3)",
+            )
+            .bind(snap.integration_id)
+            .bind(key)
+            .bind(&listed)
+            .execute(&mut *conn)
+            .await?;
+            let resolved: Vec<ResolvedAlert> = sqlx::query_as(
+                "UPDATE alerts SET status = 'resolved', resolved_reason = 'gone', ends_at = now(), missing_since = NULL \
+                 WHERE integration_id = $1 AND am_group_key = $2 AND status = 'firing' \
+                   AND missing_since <= now() - make_interval(mins => $3) \
+                 RETURNING id, alertname, alert_group_id",
+            )
+            .bind(snap.integration_id)
+            .bind(key)
+            .bind(GONE_MIN_ABSENCE_MINUTES)
+            .fetch_all(&mut *conn)
+            .await?;
+            note_resolved(conn, &resolved, "gone", &mut touched).await?;
+        }
+    }
+
+    if heartbeat {
+        sqlx::query("UPDATE integrations SET last_heartbeat_at = now() WHERE id = $1")
+            .bind(snap.integration_id)
+            .execute(&mut *conn)
+            .await?;
+    }
+
+    for gid in touched {
+        refresh_group(conn, gid).await?;
+    }
+    Ok(outcome)
+}
+
+async fn insert_alert(
+    conn: &mut PgConnection,
+    integration_id: Uuid,
+    am_group_key: Option<&str>,
+    a: &Incoming,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO alerts (id, integration_id, fingerprint, am_group_key, alertname, severity, namespace, instance, \
+           status, labels, annotations, generator_url, starts_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'firing', $9, $10, $11, $12) RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(integration_id)
+    .bind(&a.fingerprint)
+    .bind(am_group_key)
+    .bind(&a.alertname)
+    .bind(&a.severity)
+    .bind(&a.namespace)
+    .bind(&a.instance)
+    .bind(DbJson(&a.labels))
+    .bind(DbJson(&a.annotations))
+    .bind(&a.generator_url)
+    .bind(a.starts_at)
+    .fetch_one(conn)
+    .await
+}
+
+/// Alert firing được nhắc lại (hoặc firing lại): cập nhật label, đánh dấu có mặt.
+async fn refresh_alert(conn: &mut PgConnection, id: Uuid, am_group_key: Option<&str>, a: &Incoming) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE alerts SET status = 'firing', resolved_reason = NULL, ends_at = NULL, missing_since = NULL, \
+           last_seen_at = now(), am_group_key = COALESCE($2, am_group_key), alertname = $3, severity = $4, \
+           namespace = $5, instance = $6, labels = $7, annotations = $8, generator_url = $9, starts_at = $10 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(am_group_key)
+    .bind(&a.alertname)
+    .bind(&a.severity)
+    .bind(&a.namespace)
+    .bind(&a.instance)
+    .bind(DbJson(&a.labels))
+    .bind(DbJson(&a.annotations))
+    .bind(&a.generator_url)
+    .bind(a.starts_at)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+async fn note_resolved(
+    conn: &mut PgConnection,
+    resolved: &[ResolvedAlert],
+    reason: &str,
+    touched: &mut BTreeSet<Uuid>,
+) -> sqlx::Result<()> {
+    for r in resolved {
+        if let Some(gid) = r.alert_group_id {
+            touched.insert(gid);
+            timeline(
+                conn,
+                gid,
+                "alert_resolved",
+                false,
+                None,
+                json!({ "alertId": r.id, "alertname": r.alertname, "reason": reason }),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+// ----------------------------------------------------------------------
+// Định tuyến + gom nhóm
+
+#[derive(FromRow)]
+struct ReopenCandidate {
+    id: Uuid,
+    status_before_resolve: Option<String>,
+    owner_id: Option<Uuid>,
+}
+
+/// Gắn một alert mới firing vào Alert Group (nhóm đang mở → Reopen → nhóm mới). Trả id nhóm.
+async fn route_alert(
+    conn: &mut PgConnection,
+    routes: &[Route],
+    alert_id: Uuid,
+    labels: &Labels,
+    alertname: &str,
+    after_manual_resolve_of: Option<i64>,
+) -> anyhow::Result<Uuid> {
+    let route = matchers::select(routes, labels).context("không có Route nào khớp (thiếu Route mặc định?)")?;
+    let key = route.group_key(labels);
+
+    let open: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM alert_groups WHERE route_id = $1 AND group_key_hash = $2 AND status <> 'resolved'",
+    )
+    .bind(route.id)
+    .bind(&key.hash)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let group_id = if let Some(gid) = open {
+        timeline(conn, gid, "alert_added", false, None, json!({ "alertId": alert_id, "alertname": alertname })).await?;
+        gid
+    } else {
+        let reopen: Option<ReopenCandidate> = sqlx::query_as(
+            "SELECT id, status_before_resolve, owner_id FROM alert_groups \
+             WHERE route_id = $1 AND group_key_hash = $2 AND status = 'resolved' AND resolved_by = 'system' \
+               AND resolved_at > now() - make_interval(mins => $3) \
+             ORDER BY resolved_at DESC LIMIT 1",
+        )
+        .bind(route.id)
+        .bind(&key.hash)
+        .bind(route.reopen_window_minutes)
+        .fetch_optional(&mut *conn)
+        .await?;
+
+        if let Some(g) = reopen.filter(|_| after_manual_resolve_of.is_none()) {
+            // Giữ Owner nếu nhóm đã được ack trước khi hệ thống resolve.
+            let acked = g.status_before_resolve.as_deref() == Some("acknowledged") && g.owner_id.is_some();
+            sqlx::query(
+                "UPDATE alert_groups SET status = $2, owner_id = CASE WHEN $2 = 'acknowledged' THEN owner_id END, \
+                   resolved_by = NULL, resolved_at = NULL, status_before_resolve = NULL, snoozed_until = NULL, \
+                   reopen_count = reopen_count + 1, updated_at = now() \
+                 WHERE id = $1",
+            )
+            .bind(g.id)
+            .bind(if acked { "acknowledged" } else { "firing" })
+            .execute(&mut *conn)
+            .await?;
+            timeline(conn, g.id, "reopened", true, None, json!({ "alertId": alert_id, "alertname": alertname })).await?;
+            g.id
+        } else {
+            let gid = Uuid::new_v4();
+            let number: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM alert_groups")
+                .fetch_one(&mut *conn)
+                .await?;
+            sqlx::query(
+                "INSERT INTO alert_groups (id, number, route_id, group_key, group_key_hash, title, status) \
+                 VALUES ($1, $2, $3, $4, $5, $6, 'firing')",
+            )
+            .bind(gid)
+            .bind(number)
+            .bind(route.id)
+            .bind(DbJson(&key.values))
+            .bind(&key.hash)
+            .bind(route.title(&key, alertname))
+            .execute(&mut *conn)
+            .await?;
+            timeline(
+                conn,
+                gid,
+                "created",
+                true,
+                None,
+                json!({
+                    "alertId": alert_id, "alertname": alertname, "route": route.name,
+                    "groupKey": key.values, "afterManualResolveOf": after_manual_resolve_of,
+                }),
+            )
+            .await?;
+            gid
+        }
+    };
+
+    sqlx::query("UPDATE alerts SET alert_group_id = $2 WHERE id = $1")
+        .bind(alert_id)
+        .bind(group_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("INSERT INTO alert_group_alerts (alert_group_id, alert_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(group_id)
+        .bind(alert_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("UPDATE alert_groups SET last_alert_at = now(), updated_at = now() WHERE id = $1")
+        .bind(group_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(group_id)
+}
+
+#[derive(FromRow)]
+struct GroupState {
+    status: String,
+    severity: String,
+}
+
+/// Tính lại số alert firing và mức độ; hết alert firing thì hệ thống resolve nhóm.
+async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<()> {
+    let Some(group): Option<GroupState> =
+        sqlx::query_as("SELECT status, severity FROM alert_groups WHERE id = $1 FOR UPDATE")
+            .bind(group_id)
+            .fetch_optional(&mut *conn)
+            .await?
+    else {
+        return Ok(());
+    };
+    let severities: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT severity FROM alerts WHERE alert_group_id = $1 AND status = 'firing'")
+            .bind(group_id)
+            .fetch_all(&mut *conn)
+            .await?;
+
+    if severities.is_empty() {
+        sqlx::query("UPDATE alert_groups SET firing_count = 0, updated_at = now() WHERE id = $1")
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+        // Nhóm đã được người dùng resolve: giữ nguyên.
+        if group.status != "resolved" {
+            sqlx::query(
+                "UPDATE alert_groups SET status_before_resolve = status, status = 'resolved', resolved_by = 'system', \
+                   resolved_at = now(), snoozed_until = NULL WHERE id = $1",
+            )
+            .bind(group_id)
+            .execute(&mut *conn)
+            .await?;
+            timeline(conn, group_id, "resolved", true, None, json!({ "by": "system" })).await?;
+        }
+        return Ok(());
+    }
+
+    let level = severities
+        .iter()
+        .map(|s| severity_level(s.as_deref()))
+        .max_by_key(|l| severity_rank(l))
+        .unwrap_or("warning");
+    sqlx::query("UPDATE alert_groups SET firing_count = $2, severity = $3, updated_at = now() WHERE id = $1")
+        .bind(group_id)
+        .bind(severities.len() as i32)
+        .bind(level)
+        .execute(&mut *conn)
+        .await?;
+    if group.status != "resolved" && severity_rank(level) > severity_rank(&group.severity) {
+        let loud = level == "critical";
+        timeline(conn, group_id, "severity_raised", loud, None, json!({ "from": group.severity, "to": level })).await?;
+    }
+    Ok(())
+}
+
+// ----------------------------------------------------------------------
+// Việc định kỳ
+
+#[derive(FromRow)]
+struct GraceAlert {
+    id: Uuid,
+    alertname: String,
+    labels: DbJson<Labels>,
+    number: Option<i64>,
+}
+
+/// Hết hạn snooze, hết grace period sau resolve tay, nhóm mở không còn alert firing, dọn snapshot cũ.
+pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    lock(&mut tx).await?;
+
+    let expired: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE alert_groups SET status = 'firing', snoozed_until = NULL, owner_id = NULL, updated_at = now() \
+         WHERE status = 'snoozed' AND snoozed_until <= now() RETURNING id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for gid in expired {
+        timeline(&mut tx, gid, "snooze_ended", true, None, json!({})).await?;
+    }
+
+    // Alert vẫn firing sau grace period của nhóm bị resolve tay (hoặc mất nhóm) → định tuyến lại.
+    let leftovers: Vec<GraceAlert> = sqlx::query_as(
+        "SELECT a.id, a.alertname, a.labels, g.number FROM alerts a \
+         LEFT JOIN alert_groups g ON g.id = a.alert_group_id \
+         WHERE a.status = 'firing' AND (g.id IS NULL OR (g.status = 'resolved' AND g.resolved_by = 'user' \
+           AND g.resolved_at <= now() - make_interval(mins => $1)))",
+    )
+    .bind(GRACE_PERIOD_MINUTES)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !leftovers.is_empty() {
+        let routes = load_routes(&mut tx).await?;
+        let mut touched = BTreeSet::new();
+        for a in leftovers {
+            // Mất nhóm (số None): coi như alert mới, cho phép Reopen.
+            let gid = route_alert(&mut tx, &routes, a.id, &a.labels.0, &a.alertname, a.number).await?;
+            touched.insert(gid);
+        }
+        for gid in touched {
+            refresh_group(&mut tx, gid).await?;
+        }
+    }
+
+    // Nhóm mở mà không còn alert firing (vd Integration bị xoá).
+    let empty: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT g.id FROM alert_groups g WHERE g.status <> 'resolved' \
+         AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.alert_group_id = g.id AND a.status = 'firing')",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for gid in empty {
+        refresh_group(&mut tx, gid).await?;
+    }
+
+    sqlx::query("DELETE FROM snapshots WHERE status <> 'pending' AND received_at < now() - make_interval(days => $1)")
+        .bind(SNAPSHOT_RETENTION_DAYS)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(())
+}
+
+// ----------------------------------------------------------------------
+// Lệnh của người dùng
+
+pub enum Command {
+    Ack,
+    Unack,
+    Snooze(Option<DateTime<Utc>>),
+    Unsnooze,
+    Resolve,
+    Unresolve,
+    Note(String),
+}
+
+#[derive(FromRow)]
+struct CommandTarget {
+    status: String,
+    owner_id: Option<Uuid>,
+    resolved_by: Option<String>,
+    route_id: Option<Uuid>,
+    group_key_hash: String,
+}
+
+fn bad(message: &str) -> AppError {
+    AppError::BadRequest(message.to_owned())
+}
+
+pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Command) -> AppResult<()> {
+    let mut tx = pool.begin().await?;
+    lock(&mut tx).await?;
+    let g: CommandTarget = sqlx::query_as(
+        "SELECT status, owner_id, resolved_by, route_id, group_key_hash FROM alert_groups WHERE id = $1 FOR UPDATE",
+    )
+    .bind(group_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Không tìm thấy Alert Group.".to_owned()))?;
+    let open = g.status != "resolved";
+
+    // (trạng thái mới, owner mới, snoozed_until, loại sự kiện, chi tiết)
+    let (status, owner, until, kind, detail): (&str, Option<Uuid>, Option<DateTime<Utc>>, &str, Value) = match command {
+        Command::Ack => {
+            if !open {
+                return Err(bad("Nhóm đã resolve."));
+            }
+            if g.status == "acknowledged" && g.owner_id == Some(actor) {
+                return Ok(());
+            }
+            let takeover = g.status == "acknowledged" && g.owner_id.is_some();
+            let kind = if takeover { "taken_over" } else { "acknowledged" };
+            ("acknowledged", Some(actor), None, kind, json!({ "previousOwner": g.owner_id }))
+        }
+        Command::Unack => {
+            if g.status != "acknowledged" {
+                return Err(bad("Nhóm chưa được ack."));
+            }
+            ("firing", None, None, "unacknowledged", json!({}))
+        }
+        Command::Snooze(until) => {
+            if !open {
+                return Err(bad("Nhóm đã resolve."));
+            }
+            if until.is_some_and(|t| t <= Utc::now()) {
+                return Err(bad("Thời điểm hết snooze phải ở tương lai."));
+            }
+            ("snoozed", g.owner_id, until, "snoozed", json!({ "until": until }))
+        }
+        Command::Unsnooze => {
+            if g.status != "snoozed" {
+                return Err(bad("Nhóm không ở trạng thái snooze."));
+            }
+            ("firing", None, None, "unsnoozed", json!({}))
+        }
+        Command::Resolve => {
+            if !open {
+                return Err(bad("Nhóm đã resolve."));
+            }
+            ("resolved", g.owner_id, None, "resolved", json!({ "by": "user" }))
+        }
+        Command::Unresolve => {
+            if open || g.resolved_by.as_deref() != Some("user") {
+                return Err(bad("Chỉ mở lại được nhóm do người dùng resolve."));
+            }
+            let firing: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM alerts WHERE alert_group_id = $1 AND status = 'firing'")
+                    .bind(group_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if firing == 0 {
+                return Err(bad("Không còn cảnh báo nào firing trong nhóm."));
+            }
+            let newer: Option<i64> = sqlx::query_scalar(
+                "SELECT number FROM alert_groups WHERE route_id = $1 AND group_key_hash = $2 AND status <> 'resolved'",
+            )
+            .bind(g.route_id)
+            .bind(&g.group_key_hash)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(n) = newer {
+                return Err(AppError::Conflict(format!("Đã có nhóm #{n} đang mở cho cùng khoá.")));
+            }
+            ("firing", None, None, "unresolved", json!({}))
+        }
+        Command::Note(text) => {
+            let text = text.trim();
+            if text.is_empty() || text.chars().count() > 2000 {
+                return Err(bad("Ghi chú phải có nội dung và không quá 2000 ký tự."));
+            }
+            timeline(&mut tx, group_id, "note", false, Some(actor), json!({ "text": text })).await?;
+            sqlx::query("UPDATE alert_groups SET updated_at = now() WHERE id = $1")
+                .bind(group_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+    };
+
+    sqlx::query(
+        "UPDATE alert_groups SET \
+           status_before_resolve = CASE WHEN $2 = 'resolved' THEN status END, \
+           status = $2, owner_id = $3, snoozed_until = $4, \
+           resolved_by = CASE WHEN $2 = 'resolved' THEN 'user' END, \
+           resolved_at = CASE WHEN $2 = 'resolved' THEN now() END, \
+           updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(group_id)
+    .bind(status)
+    .bind(owner)
+    .bind(until)
+    .execute(&mut *tx)
+    .await?;
+    timeline(&mut tx, group_id, kind, false, Some(actor), detail).await?;
+    tx.commit().await?;
+    Ok(())
+}

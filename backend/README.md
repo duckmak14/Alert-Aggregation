@@ -17,18 +17,26 @@ Biến môi trường ghi đè `appsettings.json` theo khoá, `:` đổi thành 
 
 ## API
 
+Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
+
 | Method | Đường dẫn | Ghi chú |
 |---|---|---|
 | GET | `/healthz` | probe |
 | POST | `/api/auth/login` | `{ email, password }` → `{ accessToken, user }` |
 | GET | `/api/auth/me` | Bearer JWT |
-| POST | `/api/webhook/alertmanager` | Bearer **token của nguồn**, payload webhook chuẩn (v4) |
-| GET | `/api/alerts` | lọc `status`, `severity`, `sourceId`, `namespace`, `q`, `page`, `pageSize` |
-| GET | `/api/alerts/summary` | tổng firing / critical / warning / resolved 24h, theo nguồn, theo severity, top alert |
-| GET | `/api/alerts/{id}` | chi tiết + lịch sử nhận |
-| GET / POST | `/api/sources` | POST (Admin) trả `token` một lần duy nhất |
-| PATCH / DELETE | `/api/sources/{id}` | Admin |
-| POST | `/api/sources/{id}/rotate-token` | Admin, cấp token mới |
+| POST | `/api/webhook/alertmanager` | Bearer **token của Integration**, payload webhook chuẩn (v4). Lưu snapshot rồi trả **202**; worker xử lý sau |
+| GET | `/api/alert-groups` | lọc `status` (`open` mặc định, `all`, hoặc danh sách), `severity`, `routeId`, `integrationId`, `q`, `page`, `pageSize` |
+| GET | `/api/alert-groups/summary` | số nhóm theo trạng thái, heartbeat từng Integration, top alertname |
+| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline |
+| POST | `/api/alert-groups/{id}/{ack,unack,snooze,unsnooze,resolve,unresolve,notes}` | snooze: `{ minutes }` hoặc `{ until }`; notes: `{ text }` |
+| GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất |
+| PATCH / DELETE | `/api/integrations/{id}` | Admin |
+| POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
+| GET / POST | `/api/routes` | Admin để tạo |
+| PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được |
+| POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
+| GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
+| POST | `/api/snapshots/{id}/replay` | Admin, xử lý lại |
 
 ## Cấu hình Alertmanager
 
@@ -43,8 +51,10 @@ receivers:
             credentials: <token của nguồn>
 ```
 
-## Lưu trữ
+## Heartbeat
 
-- `alerts`: một dòng cho mỗi lần firing (`source_id + fingerprint + startsAt`), upsert khi Alertmanager gửi lại.
-  `alertname`, `severity`, `namespace`, `instance` tách thành cột; toàn bộ label / annotation giữ trong JSONB.
-- `alert_events`: mỗi lần webhook chạm vào alert (dòng thời gian firing → resolved).
+Gửi alert `Watchdog` (luôn firing) tới cùng receiver, `repeat_interval: 1m`. Không nhận Watchdog trong 5 phút → Integration báo "mất heartbeat". Watchdog không được lưu thành alert.
+
+## Kiểm thử
+
+`cargo test` chạy unit test (parse payload, matcher, định tuyến). Luồng end-to-end cần Postgres thật.

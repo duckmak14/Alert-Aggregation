@@ -1,0 +1,341 @@
+'use client';
+
+import { useState } from 'react';
+
+import Card from '@mui/material/Card';
+import Chip from '@mui/material/Chip';
+import Grid from '@mui/material/Grid2';
+import Stack from '@mui/material/Stack';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import Switch from '@mui/material/Switch';
+import TextField from '@mui/material/TextField';
+import Container from '@mui/material/Container';
+import IconButton from '@mui/material/IconButton';
+import CardHeader from '@mui/material/CardHeader';
+import Typography from '@mui/material/Typography';
+import LoadingButton from '@mui/lab/LoadingButton';
+import DialogTitle from '@mui/material/DialogTitle';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import { DataGrid, GridColDef } from '@mui/x-data-grid';
+import FormControlLabel from '@mui/material/FormControlLabel';
+
+import { paths } from 'src/routes/paths';
+
+import { useAuthContext } from 'src/auth/hooks';
+import { saveRoute, testRoute, useRoutes, deleteRoute, errorMessage, parseLabelLines } from 'src/api/alerting';
+
+import Label from 'src/components/label';
+import Iconify from 'src/components/iconify';
+import { useSnackbar } from 'src/components/snackbar';
+import { ConfirmDialog } from 'src/components/custom-dialog';
+import { useSettingsContext } from 'src/components/settings';
+import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
+
+import type { Route, RouteTestResult } from 'src/types/alerting';
+
+// ----------------------------------------------------------------------
+
+type FormState = {
+  name: string;
+  position: string;
+  matchers: string;
+  groupBy: string;
+  reopenWindowMinutes: string;
+  enabled: boolean;
+};
+
+const EMPTY: FormState = {
+  name: '',
+  position: '100',
+  matchers: '',
+  groupBy: 'alertname',
+  reopenWindowMinutes: '60',
+  enabled: true,
+};
+
+const chips = (values: string[], empty: string) =>
+  values.length ? (
+    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ py: 1 }}>
+      {values.map((v) => (
+        <Chip key={v} size="small" label={v} />
+      ))}
+    </Stack>
+  ) : (
+    <Typography variant="body2" sx={{ color: 'text.disabled' }}>
+      {empty}
+    </Typography>
+  );
+
+export function RouteListView() {
+  const settings = useSettingsContext();
+  const { user } = useAuthContext();
+  const isAdmin = !!user?.roles?.includes('Admin');
+  const { enqueueSnackbar } = useSnackbar();
+  const { routes, isLoading, mutate } = useRoutes();
+
+  const [editing, setEditing] = useState<Route | 'new' | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY);
+  const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState<Route | null>(null);
+
+  const openForm = (row: Route | 'new') => {
+    setEditing(row);
+    setForm(
+      row === 'new'
+        ? EMPTY
+        : {
+            name: row.name,
+            position: String(row.position),
+            matchers: row.matchers.join('\n'),
+            groupBy: row.groupBy.join(', '),
+            reopenWindowMinutes: String(row.reopenWindowMinutes),
+            enabled: row.enabled,
+          }
+    );
+  };
+
+  const save = async () => {
+    if (!editing) return;
+    setSaving(true);
+    try {
+      await saveRoute(editing === 'new' ? null : editing.id, {
+        name: form.name,
+        position: Number(form.position) || 0,
+        matchers: form.matchers.split('\n').map((m) => m.trim()).filter(Boolean),
+        groupBy: form.groupBy.split(',').map((l) => l.trim()).filter(Boolean),
+        reopenWindowMinutes: Number(form.reopenWindowMinutes) || 0,
+        enabled: form.enabled,
+      });
+      setEditing(null);
+      mutate();
+    } catch (e) {
+      enqueueSnackbar(errorMessage(e), { variant: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns: GridColDef<Route>[] = [
+    {
+      field: 'position',
+      headerName: 'Thứ tự',
+      width: 80,
+      renderCell: ({ row }) => (row.isDefault ? 'cuối' : row.position),
+    },
+    {
+      field: 'name',
+      headerName: 'Route',
+      width: 200,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1} alignItems="center">
+          <span>{row.name}</span>
+          {row.isDefault && <Label color="info">mặc định</Label>}
+          {!row.enabled && <Label>tắt</Label>}
+        </Stack>
+      ),
+    },
+    {
+      field: 'matchers',
+      headerName: 'Matchers',
+      flex: 1,
+      minWidth: 220,
+      renderCell: ({ row }) => chips(row.matchers, 'mọi alert'),
+    },
+    {
+      field: 'groupBy',
+      headerName: 'Group key',
+      width: 220,
+      renderCell: ({ row }) => chips(row.groupBy, 'một nhóm duy nhất'),
+    },
+    { field: 'reopenWindowMinutes', headerName: 'Reopen (phút)', width: 120, type: 'number' },
+    { field: 'openGroups', headerName: 'Nhóm mở', width: 100, type: 'number' },
+    {
+      field: 'actions',
+      headerName: '',
+      width: 100,
+      sortable: false,
+      renderCell: ({ row }) =>
+        isAdmin && (
+          <Stack direction="row">
+            <IconButton onClick={() => openForm(row)}>
+              <Iconify icon="solar:pen-bold" />
+            </IconButton>
+            {!row.isDefault && (
+              <IconButton color="error" onClick={() => setRemoving(row)}>
+                <Iconify icon="solar:trash-bin-trash-bold" />
+              </IconButton>
+            )}
+          </Stack>
+        ),
+    },
+  ];
+
+  const isDefault = editing !== 'new' && !!editing?.isDefault;
+
+  return (
+    <Container maxWidth={settings.themeStretch ? false : 'xl'}>
+      <CustomBreadcrumbs
+        heading="Routes"
+        links={[{ name: 'Tổng quan', href: paths.dashboard.root }, { name: 'Routes' }]}
+        action={
+          isAdmin && (
+            <Button variant="contained" startIcon={<Iconify icon="mingcute:add-line" />} onClick={() => openForm('new')}>
+              Thêm Route
+            </Button>
+          )
+        }
+        sx={{ mb: { xs: 3, md: 5 } }}
+      />
+
+      <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+        Route đầu tiên khớp (theo thứ tự) bắt alert; Route mặc định đứng cuối. Group key chia alert của Route thành các
+        Alert Group. Sửa Route chỉ áp dụng cho alert mới firing.
+      </Typography>
+
+      <Grid container spacing={3}>
+        <Grid size={12}>
+          <Card>
+            <DataGrid
+              autoHeight
+              rows={routes}
+              columns={columns}
+              loading={isLoading}
+              getRowHeight={() => 'auto'}
+              disableRowSelectionOnClick
+              disableColumnMenu
+              hideFooter
+              sx={{ border: 0 }}
+            />
+          </Card>
+        </Grid>
+        <Grid size={{ xs: 12, md: 8, lg: 6 }}>
+          <RouteTester />
+        </Grid>
+      </Grid>
+
+      <Dialog open={!!editing} onClose={() => setEditing(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{editing === 'new' ? 'Thêm Route' : 'Sửa Route'}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2.5} sx={{ pt: 1 }}>
+            <Stack direction="row" spacing={2}>
+              <TextField fullWidth label="Tên" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              {!isDefault && (
+                <TextField
+                  label="Thứ tự"
+                  type="number"
+                  value={form.position}
+                  onChange={(e) => setForm({ ...form, position: e.target.value })}
+                  sx={{ width: 120 }}
+                />
+              )}
+            </Stack>
+            {!isDefault && (
+              <TextField
+                label="Matchers"
+                multiline
+                minRows={3}
+                value={form.matchers}
+                onChange={(e) => setForm({ ...form, matchers: e.target.value })}
+                helperText={'Mỗi dòng một matcher kiểu Alertmanager, tất cả phải khớp. Vd: severity="critical", namespace=~"openshift-.*"'}
+                InputProps={{ sx: { fontFamily: 'monospace' } }}
+              />
+            )}
+            <TextField
+              label="Group key"
+              value={form.groupBy}
+              onChange={(e) => setForm({ ...form, groupBy: e.target.value })}
+              helperText="Các label ngăn cách dấu phẩy. Vd: alertname, cluster, namespace"
+            />
+            <TextField
+              label="Reopen window (phút)"
+              type="number"
+              value={form.reopenWindowMinutes}
+              onChange={(e) => setForm({ ...form, reopenWindowMinutes: e.target.value })}
+              helperText="Alert cùng khoá firing lại trong khoảng này sau khi hệ thống resolve → mở lại nhóm cũ"
+            />
+            {!isDefault && (
+              <FormControlLabel
+                control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}
+                label="Bật"
+              />
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button color="inherit" variant="outlined" onClick={() => setEditing(null)}>
+            Huỷ
+          </Button>
+          <LoadingButton variant="contained" loading={saving} disabled={!form.name.trim()} onClick={save}>
+            Lưu
+          </LoadingButton>
+        </DialogActions>
+      </Dialog>
+
+      <ConfirmDialog
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        cancelText="Huỷ"
+        title={`Xoá Route ${removing?.name}?`}
+        content="Các nhóm đang mở của Route vẫn giữ nguyên; alert mới sẽ đi theo Route khác."
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            onClick={async () => {
+              const target = removing;
+              setRemoving(null);
+              if (!target) return;
+              try {
+                await deleteRoute(target.id);
+                mutate();
+              } catch (e) {
+                enqueueSnackbar(errorMessage(e), { variant: 'error' });
+              }
+            }}
+          >
+            Xoá
+          </Button>
+        }
+      />
+    </Container>
+  );
+}
+
+// ----------------------------------------------------------------------
+
+function RouteTester() {
+  const [labels, setLabels] = useState('alertname=KubePodCrashLooping\nseverity=critical\nnamespace=app');
+  const [result, setResult] = useState<RouteTestResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const test = async () => {
+    try {
+      setResult(await testRoute(parseLabelLines(labels)));
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader title="Thử định tuyến" subheader="Nhập label của một alert (key=value mỗi dòng)" />
+      <Stack spacing={2} sx={{ p: 2.5 }}>
+        <TextField multiline minRows={4} value={labels} onChange={(e) => setLabels(e.target.value)} InputProps={{ sx: { fontFamily: 'monospace' } }} />
+        <Button variant="outlined" onClick={test} sx={{ alignSelf: 'flex-start' }}>
+          Thử
+        </Button>
+        {error && <Typography color="error">{error}</Typography>}
+        {result && (
+          <Typography variant="body2">
+            Route <b>{result.routeName}</b> → nhóm <b>{result.title}</b> ({result.severity})
+            <br />
+            Group key: <code>{JSON.stringify(result.groupKey)}</code>
+          </Typography>
+        )}
+      </Stack>
+    </Card>
+  );
+}

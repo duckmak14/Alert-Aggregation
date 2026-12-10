@@ -1,11 +1,13 @@
-mod alerts;
+mod alert_groups;
 mod auth;
-mod sources;
+mod integrations;
+mod routing;
+mod snapshots;
 mod webhook;
 
 use crate::state::AppState;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{delete, get, post};
+use axum::routing::{get, patch, post};
 use axum::Router;
 use tower::Layer;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -18,12 +20,19 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/auth/login", post(auth::login))
         .route("/auth/me", get(auth::me))
         .route("/webhook/alertmanager", post(webhook::receive))
-        .route("/alerts", get(alerts::list))
-        .route("/alerts/summary", get(alerts::summary))
-        .route("/alerts/{id}", get(alerts::details))
-        .route("/sources", get(sources::list).post(sources::create))
-        .route("/sources/{id}", delete(sources::remove).patch(sources::update))
-        .route("/sources/{id}/rotate-token", post(sources::rotate_token));
+        .route("/alert-groups", get(alert_groups::list))
+        .route("/alert-groups/summary", get(alert_groups::summary))
+        .route("/alert-groups/{id}", get(alert_groups::details))
+        .route("/alert-groups/{id}/{action}", post(alert_groups::command))
+        .route("/integrations", get(integrations::list).post(integrations::create))
+        .route("/integrations/{id}", patch(integrations::update).delete(integrations::remove))
+        .route("/integrations/{id}/rotate-token", post(integrations::rotate_token))
+        .route("/routes", get(routing::list).post(routing::create))
+        .route("/routes/test", post(routing::test))
+        .route("/routes/{id}", patch(routing::update).delete(routing::remove))
+        .route("/snapshots", get(snapshots::list))
+        .route("/snapshots/{id}", get(snapshots::details))
+        .route("/snapshots/{id}/replay", post(snapshots::replay));
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))

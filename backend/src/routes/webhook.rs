@@ -1,6 +1,6 @@
-//! POST /api/webhook/alertmanager — Alertmanager gửi về với `Authorization: Bearer <token của nguồn>`.
+//! POST /api/webhook/alertmanager — Alertmanager gửi về với `Authorization: Bearer <token của Integration>`.
+//! Lưu nguyên body thành Snapshot rồi trả 202; worker xử lý sau (store-then-process).
 //!
-//! Cấu hình phía Alertmanager:
 //! ```yaml
 //! receivers:
 //!   - name: alert-aggregation
@@ -11,93 +11,60 @@
 //!           authorization:
 //!             credentials: <token>
 //! ```
-use crate::alertmanager::{Normalized, WebhookPayload};
 use crate::auth::{bearer, hash_token};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::worker::CHANNEL;
+use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde_json::{json, Value};
-use sqlx::types::Json as DbJson;
-use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 pub async fn receive(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<WebhookPayload>,
-) -> AppResult<Json<Value>> {
-    let token = bearer(&headers)
-        .ok_or_else(|| AppError::Unauthorized("Thiếu token nguồn.".to_owned()))?;
-
-    let source: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT id, enabled FROM sources WHERE token_hash = $1")
-            .bind(hash_token(token))
-            .fetch_optional(&state.pool)
-            .await?;
-    let (source_id, enabled) =
-        source.ok_or_else(|| AppError::Unauthorized("Token nguồn không hợp lệ.".to_owned()))?;
+    body: Bytes,
+) -> AppResult<(StatusCode, Json<Value>)> {
+    let token = bearer(&headers).ok_or_else(|| AppError::Unauthorized("Thiếu token Integration.".to_owned()))?;
+    let integration: Option<(Uuid, bool)> = sqlx::query_as("SELECT id, enabled FROM integrations WHERE token_hash = $1")
+        .bind(hash_token(token))
+        .fetch_optional(&state.pool)
+        .await?;
+    let (integration_id, enabled) =
+        integration.ok_or_else(|| AppError::Unauthorized("Token Integration không hợp lệ.".to_owned()))?;
     if !enabled {
         return Err(AppError::Forbidden);
     }
 
-    // Cả lô trong một transaction: Alertmanager nhận lỗi thì gửi lại cả lô, upsert nên không trùng.
+    // Postgres TEXT không nhận ký tự NUL.
+    let text = String::from_utf8_lossy(&body).replace('\0', "");
+    // Chỉ để hiển thị danh sách; body hỏng vẫn được lưu và worker đánh dấu failed.
+    let peek: Option<Value> = serde_json::from_str(&text).ok();
+    let group_key = peek.as_ref().and_then(|v| v.get("groupKey")).and_then(Value::as_str).map(str::to_owned);
+    let alert_count = peek
+        .as_ref()
+        .and_then(|v| v.get("alerts"))
+        .and_then(Value::as_array)
+        .map(|a| a.len() as i32);
+
     let mut tx = state.pool.begin().await?;
-    for alert in &payload.alerts {
-        upsert(&mut tx, source_id, &alert.normalize()).await?;
-    }
-    sqlx::query("UPDATE sources SET last_received_at = now() WHERE id = $1")
-        .bind(source_id)
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO snapshots (integration_id, body, group_key, alert_count) VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(integration_id)
+    .bind(&text)
+    .bind(group_key)
+    .bind(alert_count)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE integrations SET last_received_at = now() WHERE id = $1")
+        .bind(integration_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await?;
     tx.commit().await?;
 
-    tracing::debug!(%source_id, count = payload.alerts.len(), "webhook received");
-    Ok(Json(json!({ "received": payload.alerts.len() })))
-}
-
-async fn upsert(tx: &mut Transaction<'_, Postgres>, source_id: Uuid, n: &Normalized<'_>) -> AppResult<()> {
-    let alert_id: Uuid = sqlx::query_scalar(
-        r#"
-        INSERT INTO alerts (id, source_id, fingerprint, alertname, severity, namespace, instance, status,
-                            labels, annotations, generator_url, starts_at, ends_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-        ON CONFLICT (source_id, fingerprint, starts_at) DO UPDATE SET
-            alertname        = EXCLUDED.alertname,
-            severity         = EXCLUDED.severity,
-            namespace        = EXCLUDED.namespace,
-            instance         = EXCLUDED.instance,
-            status           = EXCLUDED.status,
-            labels           = EXCLUDED.labels,
-            annotations      = EXCLUDED.annotations,
-            generator_url    = EXCLUDED.generator_url,
-            ends_at          = EXCLUDED.ends_at,
-            last_received_at = now(),
-            updated_at       = now()
-        RETURNING id
-        "#,
-    )
-    .bind(Uuid::new_v4())
-    .bind(source_id)
-    .bind(&n.fingerprint)
-    .bind(&n.alertname)
-    .bind(&n.severity)
-    .bind(&n.namespace)
-    .bind(&n.instance)
-    .bind(n.status)
-    .bind(DbJson(&n.alert.labels))
-    .bind(DbJson(&n.alert.annotations))
-    .bind(&n.alert.generator_url)
-    .bind(n.alert.starts_at)
-    .bind(n.ends_at)
-    .fetch_one(&mut **tx)
-    .await?;
-
-    sqlx::query("INSERT INTO alert_events (alert_id, status) VALUES ($1, $2)")
-        .bind(alert_id)
-        .bind(n.status)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+    Ok((StatusCode::ACCEPTED, Json(json!({ "snapshotId": id }))))
 }
