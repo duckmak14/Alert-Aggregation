@@ -12,6 +12,7 @@ Alertmanager (OCP, VM, ...) ──webhook + token──► backend (Rust) ──
 |---|---|
 | [`frontend/`](frontend/) | Next.js 16 + React 19 + MUI, dựng từ khung core-fe |
 | [`backend/`](backend/) | Rust: axum + sqlx + Postgres, cùng nền với logistics-be |
+| [`design/`](design/) | Thiết kế theo level (L1: Alert Group, vòng đời, định tuyến) |
 | `docker-compose.yml` | Postgres + backend + frontend cho máy dev |
 
 ## Chạy nhanh
@@ -32,7 +33,7 @@ cd frontend && pnpm install && pnpm dev
 
 ## Nhận cảnh báo
 
-1. Đăng nhập, vào **Nguồn Alertmanager**, tạo một nguồn (hoặc `POST /api/sources`), lưu lại `token` trả về.
+1. Đăng nhập, vào **Integrations**, tạo một Integration cho mỗi cụm Alertmanager, lưu lại `token` trả về (chỉ hiện một lần).
 2. Thêm receiver vào Alertmanager:
 
 ```yaml

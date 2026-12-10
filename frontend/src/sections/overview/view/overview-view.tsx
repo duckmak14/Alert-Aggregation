@@ -3,26 +3,39 @@
 import Card from '@mui/material/Card';
 import Grid from '@mui/material/Grid2';
 import Stack from '@mui/material/Stack';
+import Divider from '@mui/material/Divider';
 import Container from '@mui/material/Container';
+import CardHeader from '@mui/material/CardHeader';
 import Typography from '@mui/material/Typography';
+import LinearProgress from '@mui/material/LinearProgress';
+
+import { paths } from 'src/routes/paths';
+import { RouterLink } from 'src/routes/components';
+
+import { fToNow } from 'src/utils/format-time';
+
+import { useSummary } from 'src/api/alerting';
 
 import Iconify from 'src/components/iconify';
 import EmptyContent from 'src/components/empty-content';
 import { useSettingsContext } from 'src/components/settings';
 
-// ----------------------------------------------------------------------
-// Khung trang Tổng quan. Số liệu sẽ lấy từ GET /api/alerts/summary khi có backend.
-// ----------------------------------------------------------------------
+import { HeartbeatLabel } from 'src/sections/alert/labels';
 
-const STATS = [
-  { title: 'Đang firing', icon: 'solar:danger-triangle-bold-duotone', color: 'error.main' },
-  { title: 'Critical', icon: 'solar:fire-bold-duotone', color: 'error.dark' },
-  { title: 'Warning', icon: 'solar:bell-bing-bold-duotone', color: 'warning.main' },
-  { title: 'Resolved 24h', icon: 'solar:check-circle-bold-duotone', color: 'success.main' },
-];
+// ----------------------------------------------------------------------
 
 export function OverviewView() {
   const settings = useSettingsContext();
+  const { summary, isLoading } = useSummary();
+  const totals = summary?.totals;
+
+  const stats = [
+    { title: 'Nhóm đang mở', value: totals?.open, icon: 'solar:bell-bing-bold-duotone', color: 'warning.main' },
+    { title: 'Firing (chưa ai nhận)', value: totals?.firing, icon: 'solar:danger-triangle-bold-duotone', color: 'error.main' },
+    { title: 'Critical đang mở', value: totals?.critical, icon: 'solar:fire-bold-duotone', color: 'error.dark' },
+    { title: 'Resolved 24h', value: totals?.resolved24h, icon: 'solar:check-circle-bold-duotone', color: 'success.main' },
+  ];
+  const maxTop = Math.max(1, ...(summary?.topAlertnames.map((t) => t.count) ?? [1]));
 
   return (
     <Container maxWidth={settings.themeStretch ? false : 'xl'}>
@@ -30,16 +43,22 @@ export function OverviewView() {
         Tổng quan cảnh báo
       </Typography>
 
+      {isLoading && <LinearProgress sx={{ mb: 3 }} />}
+
       <Grid container spacing={3}>
-        {STATS.map((stat) => (
+        {stats.map((stat) => (
           <Grid key={stat.title} size={{ xs: 12, sm: 6, md: 3 }}>
-            <Card sx={{ p: 3 }}>
+            <Card
+              component={RouterLink}
+              href={paths.dashboard.alerts.root}
+              sx={{ p: 3, display: 'block', textDecoration: 'none', color: 'inherit' }}
+            >
               <Stack direction="row" alignItems="center" justifyContent="space-between">
                 <Stack spacing={1}>
                   <Typography variant="subtitle2" sx={{ color: 'text.secondary' }}>
                     {stat.title}
                   </Typography>
-                  <Typography variant="h3">—</Typography>
+                  <Typography variant="h3">{stat.value ?? '—'}</Typography>
                 </Stack>
                 <Iconify icon={stat.icon} width={48} sx={{ color: stat.color }} />
               </Stack>
@@ -47,13 +66,54 @@ export function OverviewView() {
           </Grid>
         ))}
 
-        <Grid size={12}>
+        <Grid size={{ xs: 12, md: 7 }}>
           <Card>
-            <EmptyContent
-              title="Chưa có dữ liệu"
-              description="Biểu đồ theo thời gian, theo cluster / namespace sẽ hiện ở đây khi backend nhận được cảnh báo."
-              sx={{ py: 10 }}
-            />
+            <CardHeader title="Integrations" subheader="Heartbeat và số alert đang firing" />
+            {summary?.byIntegration.length ? (
+              <Stack divider={<Divider />} sx={{ mt: 2 }}>
+                {summary.byIntegration.map((i) => (
+                  <Stack key={i.id} direction="row" alignItems="center" spacing={2} sx={{ px: 3, py: 1.5 }}>
+                    <Stack sx={{ flexGrow: 1, minWidth: 0 }}>
+                      <Typography variant="subtitle2" noWrap>
+                        {i.name}
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                        {i.lastReceivedAt ? `webhook ${fToNow(i.lastReceivedAt)}` : 'chưa nhận webhook'}
+                      </Typography>
+                    </Stack>
+                    <HeartbeatLabel heartbeat={i.heartbeat} />
+                    <Typography variant="h6" sx={{ width: 48, textAlign: 'right' }}>
+                      {i.firingAlerts}
+                    </Typography>
+                  </Stack>
+                ))}
+              </Stack>
+            ) : (
+              <EmptyContent title="Chưa có Integration" sx={{ py: 6 }} />
+            )}
+          </Card>
+        </Grid>
+
+        <Grid size={{ xs: 12, md: 5 }}>
+          <Card>
+            <CardHeader title="Alert firing nhiều nhất" />
+            {summary?.topAlertnames.length ? (
+              <Stack spacing={2} sx={{ p: 3 }}>
+                {summary.topAlertnames.map((t) => (
+                  <Stack key={t.name} spacing={0.5}>
+                    <Stack direction="row" justifyContent="space-between">
+                      <Typography variant="body2" noWrap>
+                        {t.name}
+                      </Typography>
+                      <Typography variant="subtitle2">{t.count}</Typography>
+                    </Stack>
+                    <LinearProgress variant="determinate" value={(t.count / maxTop) * 100} color="error" />
+                  </Stack>
+                ))}
+              </Stack>
+            ) : (
+              <EmptyContent title="Không có alert nào firing" sx={{ py: 6 }} />
+            )}
           </Card>
         </Grid>
       </Grid>

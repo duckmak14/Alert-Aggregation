@@ -4,8 +4,11 @@ mod auth;
 mod config;
 mod db;
 mod error;
+mod groups;
+mod matchers;
 mod routes;
 mod state;
+mod worker;
 
 use anyhow::Context;
 use axum::extract::Request;
@@ -36,6 +39,8 @@ async fn main() -> anyhow::Result<()> {
             .context("chạy migration")?;
     }
     db::seed_admin(&pool, config.admin_email.as_deref(), config.admin_password.as_deref()).await?;
+
+    worker::spawn(pool.clone());
 
     let state = state::AppState {
         pool,

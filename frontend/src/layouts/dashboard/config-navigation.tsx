@@ -20,7 +20,7 @@ export function useNavData() {
             icon: icon('solar:chart-square-bold-duotone'),
           },
           {
-            title: 'Danh sách cảnh báo',
+            title: 'Alert Group',
             path: paths.dashboard.alerts.root,
             icon: icon('solar:bell-bing-bold-duotone'),
           },
@@ -30,9 +30,19 @@ export function useNavData() {
         subheader: 'Cấu hình',
         items: [
           {
-            title: 'Nguồn Alertmanager',
-            path: paths.dashboard.sources,
+            title: 'Integrations',
+            path: paths.dashboard.integrations,
             icon: icon('solar:server-square-bold-duotone'),
+          },
+          {
+            title: 'Routes',
+            path: paths.dashboard.routes,
+            icon: icon('solar:routing-2-bold-duotone'),
+          },
+          {
+            title: 'Snapshots',
+            path: paths.dashboard.snapshots,
+            icon: icon('solar:inbox-in-bold-duotone'),
           },
         ],
       },

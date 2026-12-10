@@ -1,0 +1,183 @@
+import useSWR from 'swr';
+
+import axios, { fetcher, endpoints } from 'src/utils/axios';
+
+import type {
+  Page,
+  Route,
+  Summary,
+  Snapshot,
+  AlertGroup,
+  Integration,
+  GroupCommand,
+  RouteTestResult,
+  AlertGroupDetails,
+} from 'src/types/alerting';
+
+// ----------------------------------------------------------------------
+// Giai đoạn 1 chưa có SSE: tự làm mới định kỳ.
+
+const REFRESH = { refreshInterval: 15000, keepPreviousData: true };
+
+function withQuery(url: string, params: Record<string, string | number | undefined | null>) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
+  });
+  const qs = query.toString();
+  return qs ? `${url}?${qs}` : url;
+}
+
+export type GroupFilters = {
+  status?: string;
+  severity?: string;
+  q?: string;
+  integrationId?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export function useAlertGroups(filters: GroupFilters) {
+  const { data, isLoading, error, mutate } = useSWR<Page<AlertGroup>>(
+    withQuery(endpoints.alertGroups.list, filters),
+    fetcher,
+    REFRESH
+  );
+  return { groups: data?.items ?? [], total: data?.total ?? 0, isLoading, error, mutate };
+}
+
+export function useAlertGroup(id: string) {
+  const { data, isLoading, error, mutate } = useSWR<AlertGroupDetails>(
+    endpoints.alertGroups.details(id),
+    fetcher,
+    REFRESH
+  );
+  return { group: data, isLoading, error, mutate };
+}
+
+export async function runGroupCommand(id: string, command: GroupCommand, body?: object) {
+  const res = await axios.post<AlertGroupDetails>(endpoints.alertGroups.command(id, command), body ?? {});
+  return res.data;
+}
+
+export function useSummary() {
+  const { data, isLoading, error } = useSWR<Summary>(endpoints.alertGroups.summary, fetcher, REFRESH);
+  return { summary: data, isLoading, error };
+}
+
+// ----------------------------------------------------------------------
+
+export function useIntegrations() {
+  const { data, isLoading, mutate } = useSWR<Integration[]>(endpoints.integrations.list, fetcher, REFRESH);
+  return { integrations: data ?? [], isLoading, mutate };
+}
+
+export type IntegrationInput = {
+  name: string;
+  kind: string;
+  cluster?: string;
+  environment?: string;
+  description?: string;
+  staticLabels?: Record<string, string>;
+  enabled?: boolean;
+};
+
+export async function createIntegration(input: IntegrationInput) {
+  const res = await axios.post<{ integration: Integration; token: string }>(endpoints.integrations.list, input);
+  return res.data;
+}
+
+export async function updateIntegration(id: string, input: Partial<IntegrationInput>) {
+  const res = await axios.patch<Integration>(endpoints.integrations.details(id), input);
+  return res.data;
+}
+
+export async function rotateIntegrationToken(id: string) {
+  const res = await axios.post<{ integration: Integration; token: string }>(endpoints.integrations.rotateToken(id));
+  return res.data;
+}
+
+export async function deleteIntegration(id: string) {
+  await axios.delete(endpoints.integrations.details(id));
+}
+
+// ----------------------------------------------------------------------
+
+export function useRoutes() {
+  const { data, isLoading, mutate } = useSWR<Route[]>(endpoints.routes.list, fetcher, REFRESH);
+  return { routes: data ?? [], isLoading, mutate };
+}
+
+export type RouteInput = {
+  name: string;
+  position: number;
+  matchers: string[];
+  groupBy: string[];
+  reopenWindowMinutes: number;
+  enabled: boolean;
+};
+
+export async function saveRoute(id: string | null, input: Partial<RouteInput>) {
+  const res = id
+    ? await axios.patch<Route>(endpoints.routes.details(id), input)
+    : await axios.post<Route>(endpoints.routes.list, input);
+  return res.data;
+}
+
+export async function deleteRoute(id: string) {
+  await axios.delete(endpoints.routes.details(id));
+}
+
+export async function testRoute(labels: Record<string, string>) {
+  const res = await axios.post<RouteTestResult>(endpoints.routes.test, { labels });
+  return res.data;
+}
+
+// ----------------------------------------------------------------------
+
+export function useSnapshots(filters: { status?: string; integrationId?: string; page?: number; pageSize?: number }) {
+  const { data, isLoading, mutate } = useSWR<Page<Snapshot>>(
+    withQuery(endpoints.snapshots.list, filters),
+    fetcher,
+    REFRESH
+  );
+  return { snapshots: data?.items ?? [], total: data?.total ?? 0, isLoading, mutate };
+}
+
+export async function getSnapshotBody(id: number) {
+  const res = await axios.get<Snapshot & { body: string }>(endpoints.snapshots.details(id));
+  return res.data;
+}
+
+export async function replaySnapshot(id: number) {
+  const res = await axios.post<Snapshot>(endpoints.snapshots.replay(id));
+  return res.data;
+}
+
+// ----------------------------------------------------------------------
+
+/** "k=v" mỗi dòng ⇄ object. */
+export function parseLabelLines(text: string): Record<string, string> {
+  const labels: Record<string, string> = {};
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .forEach((line) => {
+      const index = line.indexOf('=');
+      if (index > 0) labels[line.slice(0, index).trim()] = line.slice(index + 1).trim().replace(/^"|"$/g, '');
+    });
+  return labels;
+}
+
+export function toLabelLines(labels: Record<string, string>) {
+  return Object.entries(labels)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+}
+
+export function errorMessage(error: unknown) {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && 'message' in error) return String((error as { message: unknown }).message);
+  return 'Có lỗi xảy ra.';
+}

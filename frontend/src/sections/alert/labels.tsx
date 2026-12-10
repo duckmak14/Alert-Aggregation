@@ -1,0 +1,97 @@
+import Label from 'src/components/label';
+
+import type { Severity, Heartbeat, GroupStatus } from 'src/types/alerting';
+
+// ----------------------------------------------------------------------
+
+export const STATUS_TEXT: Record<GroupStatus, string> = {
+  firing: 'Firing',
+  acknowledged: 'Acknowledged',
+  snoozed: 'Snoozed',
+  resolved: 'Resolved',
+};
+
+const STATUS_COLOR = {
+  firing: 'error',
+  acknowledged: 'warning',
+  snoozed: 'info',
+  resolved: 'success',
+} as const;
+
+const SEVERITY_COLOR = { critical: 'error', warning: 'warning', info: 'info' } as const;
+
+const HEARTBEAT = {
+  live: { color: 'success', text: 'Heartbeat OK' },
+  lost: { color: 'error', text: 'Mất heartbeat' },
+  unknown: { color: 'default', text: 'Chưa có heartbeat' },
+} as const;
+
+export function StatusLabel({ status }: { status: GroupStatus }) {
+  return (
+    <Label variant="soft" color={STATUS_COLOR[status]}>
+      {STATUS_TEXT[status]}
+    </Label>
+  );
+}
+
+export function SeverityLabel({ severity }: { severity: Severity | string }) {
+  const color = SEVERITY_COLOR[severity as Severity] ?? 'default';
+  return (
+    <Label variant="outlined" color={color}>
+      {severity}
+    </Label>
+  );
+}
+
+export function HeartbeatLabel({ heartbeat }: { heartbeat: Heartbeat }) {
+  const { color, text } = HEARTBEAT[heartbeat];
+  return (
+    <Label variant="soft" color={color}>
+      {text}
+    </Label>
+  );
+}
+
+/** Mô tả một dòng Timeline. */
+export function describeTimeline(kind: string, detail: Record<string, unknown>): string {
+  const alertname = typeof detail.alertname === 'string' ? detail.alertname : '';
+  const reason: Record<string, string> = {
+    alertmanager: 'Alertmanager báo resolved',
+    all_resolved: 'Alertmanager báo cả nhóm đã resolved',
+    gone: 'không còn trong snapshot',
+  };
+  switch (kind) {
+    case 'created':
+      return detail.afterManualResolveOf
+        ? `Tạo nhóm (route ${detail.route}): ${alertname} vẫn firing sau khi #${detail.afterManualResolveOf} được resolve tay`
+        : `Tạo nhóm (route ${detail.route}) với ${alertname}`;
+    case 'alert_added':
+      return `Thêm alert ${alertname}`;
+    case 'alert_resolved':
+      return `Alert ${alertname} resolved: ${reason[String(detail.reason)] ?? detail.reason}`;
+    case 'reopened':
+      return `Mở lại vì ${alertname} firing lại`;
+    case 'resolved':
+      return detail.by === 'user' ? 'Resolve tay' : 'Hệ thống resolve: không còn alert firing';
+    case 'severity_raised':
+      return `Mức độ tăng ${detail.from} → ${detail.to}`;
+    case 'acknowledged':
+      return 'Acknowledge';
+    case 'taken_over':
+      return 'Nhận thay (takeover)';
+    case 'unacknowledged':
+      return 'Bỏ acknowledge';
+    case 'snoozed':
+      return detail.until ? `Snooze tới ${new Date(String(detail.until)).toLocaleString('vi-VN')}` : 'Snooze không hạn';
+    case 'unsnoozed':
+      return 'Bỏ snooze';
+    case 'snooze_ended':
+      return 'Hết snooze, alert vẫn firing';
+    case 'unresolved':
+      return 'Mở lại nhóm đã resolve tay';
+    case 'note':
+      return String(detail.text ?? '');
+    default:
+      return kind;
+  }
+}

@@ -41,10 +41,25 @@ export const endpoints = {
     me: '/api/auth/me',
     login: '/api/auth/login',
   },
-  alerts: {
-    list: '/api/alerts',
-    details: (id: string) => `/api/alerts/${id}`,
-    summary: '/api/alerts/summary',
+  alertGroups: {
+    list: '/api/alert-groups',
+    summary: '/api/alert-groups/summary',
+    details: (id: string) => `/api/alert-groups/${id}`,
+    command: (id: string, command: string) => `/api/alert-groups/${id}/${command}`,
   },
-  sources: '/api/sources',
+  integrations: {
+    list: '/api/integrations',
+    details: (id: string) => `/api/integrations/${id}`,
+    rotateToken: (id: string) => `/api/integrations/${id}/rotate-token`,
+  },
+  routes: {
+    list: '/api/routes',
+    test: '/api/routes/test',
+    details: (id: string) => `/api/routes/${id}`,
+  },
+  snapshots: {
+    list: '/api/snapshots',
+    details: (id: number) => `/api/snapshots/${id}`,
+    replay: (id: number) => `/api/snapshots/${id}/replay`,
+  },
 };

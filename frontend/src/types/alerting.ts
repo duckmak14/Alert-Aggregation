@@ -1,0 +1,135 @@
+// Kiểu dữ liệu trả về từ alert-api (xem design/L1.md).
+
+export type GroupStatus = 'firing' | 'acknowledged' | 'snoozed' | 'resolved';
+export type Severity = 'critical' | 'warning' | 'info';
+export type Heartbeat = 'live' | 'lost' | 'unknown';
+
+export type Page<T> = { items: T[]; total: number };
+
+export type AlertGroup = {
+  id: string;
+  number: number;
+  title: string;
+  status: GroupStatus;
+  severity: Severity;
+  routeId: string | null;
+  routeName: string | null;
+  groupKey: Record<string, string>;
+  ownerId: string | null;
+  ownerName: string | null;
+  snoozedUntil: string | null;
+  resolvedBy: 'system' | 'user' | null;
+  reopenCount: number;
+  firingCount: number;
+  alertCount: number;
+  integrations: string[];
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  lastAlertAt: string;
+};
+
+export type Alert = {
+  id: string;
+  integrationId: string;
+  integrationName: string;
+  fingerprint: string;
+  alertname: string;
+  severity: string | null;
+  namespace: string | null;
+  instance: string | null;
+  status: 'firing' | 'resolved';
+  resolvedReason: 'alertmanager' | 'all_resolved' | 'gone' | null;
+  labels: Record<string, string>;
+  annotations: Record<string, string>;
+  generatorUrl: string | null;
+  startsAt: string;
+  endsAt: string | null;
+  lastSeenAt: string;
+  moved: boolean;
+};
+
+export type TimelineEntry = {
+  id: number;
+  at: string;
+  kind: string;
+  loud: boolean;
+  actorId: string | null;
+  actorName: string | null;
+  detail: Record<string, unknown>;
+};
+
+export type AlertGroupDetails = AlertGroup & { alerts: Alert[]; timeline: TimelineEntry[] };
+
+export type Summary = {
+  totals: {
+    open: number;
+    firing: number;
+    acknowledged: number;
+    snoozed: number;
+    critical: number;
+    resolved24h: number;
+  };
+  byIntegration: {
+    id: string;
+    name: string;
+    kind: string;
+    heartbeat: Heartbeat;
+    lastReceivedAt: string | null;
+    firingAlerts: number;
+  }[];
+  bySeverity: { name: Severity; count: number }[];
+  topAlertnames: { name: string; count: number }[];
+};
+
+export type Integration = {
+  id: string;
+  name: string;
+  kind: 'openshift' | 'vm' | 'other';
+  cluster: string | null;
+  environment: string | null;
+  description: string | null;
+  staticLabels: Record<string, string>;
+  enabled: boolean;
+  lastReceivedAt: string | null;
+  lastHeartbeatAt: string | null;
+  heartbeat: Heartbeat;
+  createdAt: string;
+  firingAlerts: number;
+};
+
+export type Route = {
+  id: string;
+  name: string;
+  position: number;
+  matchers: string[];
+  groupBy: string[];
+  reopenWindowMinutes: number;
+  isDefault: boolean;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  openGroups: number;
+};
+
+export type RouteTestResult = {
+  routeId: string;
+  routeName: string;
+  groupKey: Record<string, string>;
+  title: string;
+  severity: Severity;
+};
+
+export type Snapshot = {
+  id: number;
+  integrationId: string;
+  integrationName: string;
+  receivedAt: string;
+  groupKey: string | null;
+  alertCount: number | null;
+  status: 'pending' | 'processed' | 'failed';
+  error: string | null;
+  processedAt: string | null;
+};
+
+export type GroupCommand = 'ack' | 'unack' | 'snooze' | 'unsnooze' | 'resolve' | 'unresolve' | 'notes';
