@@ -62,4 +62,9 @@ export const endpoints = {
     details: (id: number) => `/api/snapshots/${id}`,
     replay: (id: number) => `/api/snapshots/${id}/replay`,
   },
+  destinations: {
+    list: '/api/destinations',
+    details: (id: string) => `/api/destinations/${id}`,
+    test: (id: string) => `/api/destinations/${id}/test`,
+  },
 };

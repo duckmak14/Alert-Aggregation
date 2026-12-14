@@ -25,5 +25,6 @@ export const paths = {
     integrations: `${ROOTS.DASHBOARD}/integrations`,
     routes: `${ROOTS.DASHBOARD}/routes`,
     snapshots: `${ROOTS.DASHBOARD}/snapshots`,
+    destinations: `${ROOTS.DASHBOARD}/destinations`,
   },
 };

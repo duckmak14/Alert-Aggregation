@@ -8,6 +8,7 @@ import type {
   Summary,
   Snapshot,
   AlertGroup,
+  Destination,
   Integration,
   GroupCommand,
   RouteTestResult,
@@ -115,6 +116,8 @@ export type RouteInput = {
   groupBy: string[];
   reopenWindowMinutes: number;
   enabled: boolean;
+  /** `null` = không gửi Telegram. */
+  destinationId: string | null;
 };
 
 export async function saveRoute(id: string | null, input: Partial<RouteInput>) {
@@ -151,6 +154,37 @@ export async function getSnapshotBody(id: number) {
 
 export async function replaySnapshot(id: number) {
   const res = await axios.post<Snapshot>(endpoints.snapshots.replay(id));
+  return res.data;
+}
+
+// ----------------------------------------------------------------------
+
+export function useDestinations() {
+  const { data, isLoading, mutate } = useSWR<Destination[]>(endpoints.destinations.list, fetcher, REFRESH);
+  return { destinations: data ?? [], isLoading, mutate };
+}
+
+export type DestinationInput = {
+  name: string;
+  chatId: number;
+  messageThreadId: number | null;
+  enabled: boolean;
+};
+
+export async function saveDestination(id: string | null, input: Partial<DestinationInput>) {
+  const res = id
+    ? await axios.patch<Destination>(endpoints.destinations.details(id), input)
+    : await axios.post<Destination>(endpoints.destinations.list, input);
+  return res.data;
+}
+
+export async function deleteDestination(id: string) {
+  await axios.delete(endpoints.destinations.details(id));
+}
+
+/** Gửi tin thử ngay; lỗi Telegram trả về qua `message`. */
+export async function testDestination(id: string) {
+  const res = await axios.post<{ messageId: number }>(endpoints.destinations.test(id));
   return res.data;
 }
 

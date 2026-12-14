@@ -40,6 +40,11 @@ export function useNavData() {
             icon: icon('solar:routing-2-bold-duotone'),
           },
           {
+            title: 'Destinations',
+            path: paths.dashboard.destinations,
+            icon: icon('solar:plain-2-bold-duotone'),
+          },
+          {
             title: 'Snapshots',
             path: paths.dashboard.snapshots,
             icon: icon('solar:inbox-in-bold-duotone'),

@@ -59,7 +59,17 @@ export type TimelineEntry = {
   detail: Record<string, unknown>;
 };
 
-export type AlertGroupDetails = AlertGroup & { alerts: Alert[]; timeline: TimelineEntry[] };
+/** Tin Telegram của nhóm (L1 giai đoạn 2). */
+export type GroupMessage = {
+  destinationId: string | null;
+  destinationName: string | null;
+  state: 'sent' | 'pending' | 'failed' | 'blocked';
+  lastError: string | null;
+  sentAt: string | null;
+  nextAttemptAt: string;
+};
+
+export type AlertGroupDetails = AlertGroup & { alerts: Alert[]; timeline: TimelineEntry[]; messages: GroupMessage[] };
 
 export type Summary = {
   totals: {
@@ -110,6 +120,19 @@ export type Route = {
   createdAt: string;
   updatedAt: string;
   openGroups: number;
+  destinationId: string | null;
+};
+
+export type Destination = {
+  id: string;
+  name: string;
+  chatId: number;
+  messageThreadId: number | null;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  routes: string[];
+  blockedMessages: number;
 };
 
 export type RouteTestResult = {

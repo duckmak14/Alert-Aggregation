@@ -33,7 +33,7 @@ import EmptyContent from 'src/components/empty-content';
 import { useSettingsContext } from 'src/components/settings';
 import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
-import type { Alert, GroupCommand } from 'src/types/alerting';
+import type { Alert, GroupCommand, GroupMessage } from 'src/types/alerting';
 
 import { StatusLabel, SeverityLabel, describeTimeline } from '../labels';
 
@@ -51,6 +51,13 @@ const REASON: Record<string, string> = {
   alertmanager: 'Alertmanager',
   all_resolved: 'cả nhóm resolved',
   gone: 'vắng khỏi snapshot',
+};
+
+const MESSAGE_STATE: Record<GroupMessage['state'], { text: string; color: 'success' | 'info' | 'warning' | 'error' }> = {
+  sent: { text: 'đã gửi', color: 'success' },
+  pending: { text: 'đang chờ gửi', color: 'info' },
+  failed: { text: 'lỗi, đang thử lại', color: 'warning' },
+  blocked: { text: 'bị chặn — Admin cần sửa Destination', color: 'error' },
 };
 
 export function AlertDetailsView({ id }: { id: string }) {
@@ -200,6 +207,32 @@ export function AlertDetailsView({ id }: { id: string }) {
         </Grid>
 
         <Grid size={{ xs: 12, md: 5 }}>
+          {group.messages.length > 0 && (
+            <Card sx={{ mb: 3 }}>
+              <CardHeader title="Telegram" />
+              <Stack spacing={1.5} sx={{ p: 2.5 }}>
+                {group.messages.map((m, index) => (
+                  <Stack key={m.destinationId ?? `deleted-${index}`} spacing={0.5}>
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <Typography variant="subtitle2">{m.destinationName ?? 'Destination đã xoá'}</Typography>
+                      <Label color={MESSAGE_STATE[m.state].color}>{MESSAGE_STATE[m.state].text}</Label>
+                    </Stack>
+                    {m.sentAt && (
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                        Gửi tin gốc lúc {fDateTime(m.sentAt, 'dd/MM HH:mm:ss')}
+                      </Typography>
+                    )}
+                    {m.lastError && m.state !== 'sent' && (
+                      <Typography variant="caption" sx={{ color: 'error.main', wordBreak: 'break-word' }}>
+                        {m.lastError}
+                        {m.state === 'failed' && ` · thử lại ${fToNow(m.nextAttemptAt)}`}
+                      </Typography>
+                    )}
+                  </Stack>
+                ))}
+              </Stack>
+            </Card>
+          )}
           <Card>
             <CardHeader title="Timeline" />
             <Stack direction="row" spacing={1} sx={{ p: 2.5, pb: 1 }}>
