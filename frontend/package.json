@@ -5,7 +5,7 @@
   "description": "Alert Aggregation - giao diện tập trung cảnh báo Alertmanager",
   "private": true,
   "engines": {
-    "node": ">=20.9",
+    "node": ">=24",
     "pnpm": ">=9"
   },
   "scripts": {

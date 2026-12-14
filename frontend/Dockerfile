@@ -1,14 +1,15 @@
 # --------- deps stage ---------
-FROM node:20-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@10 --activate
+# Node >= 25 không còn kèm corepack nên cài pnpm trực tiếp qua npm.
+RUN npm install -g pnpm@10 --no-fund --no-audit
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
 # --------- builder stage ---------
-FROM node:20-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN npm install -g pnpm@10 --no-fund --no-audit
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
@@ -21,7 +22,7 @@ ENV NEXT_PUBLIC_AUTH_SKIP=$NEXT_PUBLIC_AUTH_SKIP
 RUN pnpm build
 
 # --------- runner stage ---------
-FROM node:20-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
