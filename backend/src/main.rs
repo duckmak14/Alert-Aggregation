@@ -21,9 +21,7 @@ use tracing_subscriber::EnvFilter;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")),
-        )
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")))
         .init();
 
     // sqlx kéo rustls với `ring`, reqwest kéo `aws-lc-rs`: chọn rõ một provider, nếu không rustls sẽ panic
@@ -50,7 +48,10 @@ async fn main() -> anyhow::Result<()> {
     worker::spawn(pool.clone());
 
     let telegram = match config.telegram.bot_token.as_deref() {
-        Some(token) => Some(Arc::new(messenger::telegram::Telegram::new(&config.telegram.api_base, token)?)),
+        Some(token) => Some(Arc::new(messenger::telegram::Telegram::new(
+            &config.telegram.api_base,
+            token,
+        )?)),
         None => None,
     };
     if config.public_url.is_none() {

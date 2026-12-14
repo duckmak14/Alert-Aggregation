@@ -22,7 +22,9 @@ pub struct WebhookPayload {
 
 impl WebhookPayload {
     pub fn all_resolved(&self) -> bool {
-        self.status.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("resolved"))
+        self.status
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("resolved"))
     }
 }
 

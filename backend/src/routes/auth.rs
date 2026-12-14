@@ -5,6 +5,7 @@ use crate::state::AppState;
 use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
+use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -49,15 +50,13 @@ pub struct LoginResponse {
     user: UserDto,
 }
 
+// Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_USER: &str = "SELECT id, email, display_name, password_hash, roles FROM users";
 
-pub async fn login(
-    State(state): State<AppState>,
-    Json(body): Json<LoginRequest>,
-) -> AppResult<Json<LoginResponse>> {
+pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) -> AppResult<Json<LoginResponse>> {
     let invalid = || AppError::Unauthorized("Email hoặc mật khẩu không đúng.".to_owned());
 
-    let user: UserRecord = sqlx::query_as(&format!("{SELECT_USER} WHERE email = $1"))
+    let user: UserRecord = sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE email = $1")))
         .bind(body.email.trim().to_lowercase())
         .fetch_optional(&state.pool)
         .await?
@@ -72,9 +71,7 @@ pub async fn login(
         return Err(invalid());
     }
 
-    let access_token = state
-        .jwt
-        .issue(user.id, &user.email, &user.display_name, &user.roles)?;
+    let access_token = state.jwt.issue(user.id, &user.email, &user.display_name, &user.roles)?;
     Ok(Json(LoginResponse {
         access_token,
         user: user.into(),
@@ -82,7 +79,7 @@ pub async fn login(
 }
 
 pub async fn me(current: CurrentUser, State(state): State<AppState>) -> AppResult<Json<UserDto>> {
-    let user: UserRecord = sqlx::query_as(&format!("{SELECT_USER} WHERE id = $1"))
+    let user: UserRecord = sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE id = $1")))
         .bind(current.id)
         .fetch_optional(&state.pool)
         .await?

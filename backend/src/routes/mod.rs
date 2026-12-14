@@ -26,7 +26,10 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/alert-groups/{id}", get(alert_groups::details))
         .route("/alert-groups/{id}/{action}", post(alert_groups::command))
         .route("/integrations", get(integrations::list).post(integrations::create))
-        .route("/integrations/{id}", patch(integrations::update).delete(integrations::remove))
+        .route(
+            "/integrations/{id}",
+            patch(integrations::update).delete(integrations::remove),
+        )
         .route("/integrations/{id}/rotate-token", post(integrations::rotate_token))
         .route("/routes", get(routing::list).post(routing::create))
         .route("/routes/test", post(routing::test))
@@ -35,7 +38,10 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/snapshots/{id}", get(snapshots::details))
         .route("/snapshots/{id}/replay", post(snapshots::replay))
         .route("/destinations", get(destinations::list).post(destinations::create))
-        .route("/destinations/{id}", patch(destinations::update).delete(destinations::remove))
+        .route(
+            "/destinations/{id}",
+            patch(destinations::update).delete(destinations::remove),
+        )
         .route("/destinations/{id}/test", post(destinations::test));
 
     let router = Router::new()

@@ -11,10 +11,10 @@ struct Settings {
 impl Settings {
     fn load(root: &Path) -> Result<Self> {
         let mut raw = read(&root.join("appsettings.json"))?.unwrap_or_else(|| Value::Object(Default::default()));
-        if let Ok(env) = std::env::var("APP_ENVIRONMENT") {
-            if let Some(over) = read(&root.join(format!("appsettings.{env}.json")))? {
-                merge(&mut raw, over);
-            }
+        if let Ok(env) = std::env::var("APP_ENVIRONMENT")
+            && let Some(over) = read(&root.join(format!("appsettings.{env}.json")))?
+        {
+            merge(&mut raw, over);
         }
         Ok(Self { raw })
     }
@@ -108,7 +108,9 @@ impl Config {
 
         Ok(Self {
             address: s.get("Server:Address").unwrap_or_else(|| "0.0.0.0:5000".to_owned()),
-            database_url: s.get("ConnectionStrings:Postgres").context("thiếu ConnectionStrings:Postgres")?,
+            database_url: s
+                .get("ConnectionStrings:Postgres")
+                .context("thiếu ConnectionStrings:Postgres")?,
             run_migrations: s.get("Database:RunMigrations").map(|v| v != "false").unwrap_or(true),
             jwt: JwtConfig {
                 secret,

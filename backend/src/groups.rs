@@ -112,7 +112,8 @@ struct ResolvedAlert {
 }
 
 pub async fn process_snapshot(conn: &mut PgConnection, snap: &SnapshotRow) -> anyhow::Result<Outcome> {
-    let payload: WebhookPayload = serde_json::from_str(&snap.body).context("body không phải payload webhook Alertmanager")?;
+    let payload: WebhookPayload =
+        serde_json::from_str(&snap.body).context("body không phải payload webhook Alertmanager")?;
     let static_labels: DbJson<Labels> = sqlx::query_scalar("SELECT static_labels FROM integrations WHERE id = $1")
         .bind(snap.integration_id)
         .fetch_one(&mut *conn)
@@ -272,7 +273,12 @@ async fn insert_alert(
 }
 
 /// Alert firing được nhắc lại (hoặc firing lại): cập nhật label, đánh dấu có mặt.
-async fn refresh_alert(conn: &mut PgConnection, id: Uuid, am_group_key: Option<&str>, a: &Incoming) -> sqlx::Result<()> {
+async fn refresh_alert(
+    conn: &mut PgConnection,
+    id: Uuid,
+    am_group_key: Option<&str>,
+    a: &Incoming,
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE alerts SET status = 'firing', resolved_reason = NULL, ends_at = NULL, missing_since = NULL, \
            last_seen_at = now(), am_group_key = COALESCE($2, am_group_key), alertname = $3, severity = $4, \
@@ -348,7 +354,15 @@ async fn route_alert(
     .await?;
 
     let group_id = if let Some(gid) = open {
-        timeline(conn, gid, "alert_added", false, None, json!({ "alertId": alert_id, "alertname": alertname })).await?;
+        timeline(
+            conn,
+            gid,
+            "alert_added",
+            false,
+            None,
+            json!({ "alertId": alert_id, "alertname": alertname }),
+        )
+        .await?;
         gid
     } else {
         let reopen: Option<ReopenCandidate> = sqlx::query_as(
@@ -376,7 +390,15 @@ async fn route_alert(
             .bind(if acked { "acknowledged" } else { "firing" })
             .execute(&mut *conn)
             .await?;
-            timeline(conn, g.id, "reopened", true, None, json!({ "alertId": alert_id, "alertname": alertname })).await?;
+            timeline(
+                conn,
+                g.id,
+                "reopened",
+                true,
+                None,
+                json!({ "alertId": alert_id, "alertname": alertname }),
+            )
+            .await?;
             g.id
         } else {
             let gid = Uuid::new_v4();
@@ -490,7 +512,15 @@ async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<
     }
     if group.status != "resolved" && severity_rank(level) > severity_rank(&group.severity) {
         let loud = level == "critical";
-        timeline(conn, group_id, "severity_raised", loud, None, json!({ "from": group.severity, "to": level })).await?;
+        timeline(
+            conn,
+            group_id,
+            "severity_raised",
+            loud,
+            None,
+            json!({ "from": group.severity, "to": level }),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -613,7 +643,13 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
             }
             let takeover = g.status == "acknowledged" && g.owner_id.is_some();
             let kind = if takeover { "taken_over" } else { "acknowledged" };
-            ("acknowledged", Some(actor), None, kind, json!({ "previousOwner": g.owner_id }))
+            (
+                "acknowledged",
+                Some(actor),
+                None,
+                kind,
+                json!({ "previousOwner": g.owner_id }),
+            )
         }
         Command::Unack => {
             if g.status != "acknowledged" {

@@ -110,10 +110,11 @@ pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>
         meta.push(format!("Route: {}", escape(route)));
     }
     meta.push(format!("{} alert đang firing", g.firing_count));
-    if g.status != "acknowledged" && g.status != "resolved" {
-        if let Some(owner) = &g.owner_name {
-            meta.push(format!("Owner: {}", escape(owner)));
-        }
+    if g.status != "acknowledged"
+        && g.status != "resolved"
+        && let Some(owner) = &g.owner_name
+    {
+        meta.push(format!("Owner: {}", escape(owner)));
     }
     lines.push(meta.join(" · "));
 

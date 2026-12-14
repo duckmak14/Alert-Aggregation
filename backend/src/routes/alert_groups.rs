@@ -11,7 +11,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json as DbJson;
-use sqlx::{FromRow, Postgres, QueryBuilder};
+use sqlx::{AssertSqlSafe, FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +59,7 @@ pub struct Page<T> {
     total: i64,
 }
 
+// Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_GROUP: &str = "SELECT g.id, g.number, g.title, g.status, g.severity, g.route_id, r.name AS route_name, \
      g.group_key, g.owner_id, u.display_name AS owner_name, g.snoozed_until, g.resolved_by, g.reopen_count, \
      g.firing_count, \
@@ -70,9 +71,15 @@ const SELECT_GROUP: &str = "SELECT g.id, g.number, g.title, g.status, g.severity
 
 const STATUSES: [&str; 4] = ["firing", "acknowledged", "snoozed", "resolved"];
 
-fn push_filters(qb: &mut QueryBuilder<'_, Postgres>, q: &ListQuery) -> AppResult<()> {
+fn push_filters(qb: &mut QueryBuilder<Postgres>, q: &ListQuery) -> AppResult<()> {
     qb.push(" WHERE TRUE");
-    match q.status.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("open") {
+    match q
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("open")
+    {
         "all" => {}
         "open" => {
             qb.push(" AND g.status <> 'resolved'");
@@ -293,7 +300,7 @@ pub struct MessageDto {
 }
 
 async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
-    let group: GroupDto = sqlx::query_as(&format!("{SELECT_GROUP} WHERE g.id = $1"))
+    let group: GroupDto = sqlx::query_as(AssertSqlSafe(format!("{SELECT_GROUP} WHERE g.id = $1")))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -334,7 +341,12 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(GroupDetails { group, alerts, timeline, messages })
+    Ok(GroupDetails {
+        group,
+        alerts,
+        timeline,
+        messages,
+    })
 }
 
 pub async fn details(
