@@ -63,9 +63,7 @@ impl Jwt {
     pub fn decode(&self, token: &str) -> AppResult<Claims> {
         jsonwebtoken::decode::<Claims>(token, &self.decoding, &self.validation)
             .map(|data| data.claims)
-            .map_err(|_| {
-                AppError::Unauthorized("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.".to_owned())
-            })
+            .map_err(|_| AppError::Unauthorized("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.".to_owned()))
     }
 }
 
@@ -114,10 +112,7 @@ impl CurrentUser {
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = AppError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let token = bearer(&parts.headers)
             .ok_or_else(|| AppError::Unauthorized("Chưa đăng nhập.".to_owned()))?;
         let claims = state.jwt.decode(token)?;

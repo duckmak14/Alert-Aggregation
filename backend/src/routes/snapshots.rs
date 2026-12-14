@@ -99,26 +99,17 @@ pub async fn details(
 }
 
 /// Đưa snapshot về `pending` để worker xử lý lại (vd sau khi sửa lỗi). Xử lý lặp lại không đổi kết quả.
-pub async fn replay(
-    user: CurrentUser,
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> AppResult<Json<SnapshotDto>> {
+pub async fn replay(user: CurrentUser, State(state): State<AppState>, Path(id): Path<i64>) -> AppResult<Json<SnapshotDto>> {
     user.require_admin()?;
     let mut tx = state.pool.begin().await?;
-    let result = sqlx::query(
-        "UPDATE snapshots SET status = 'pending', error = NULL, processed_at = NULL WHERE id = $1",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    let result = sqlx::query("UPDATE snapshots SET status = 'pending', error = NULL, processed_at = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("Không tìm thấy snapshot.".to_owned()));
     }
-    sqlx::query("SELECT pg_notify($1, '')")
-        .bind(CHANNEL)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await?;
     tx.commit().await?;
     let snapshot = sqlx::query_as(&format!("{SELECT_SNAPSHOT} WHERE s.id = $1"))
         .bind(id)

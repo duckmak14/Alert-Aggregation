@@ -87,10 +87,7 @@ fn status_line(g: &GroupView) -> String {
         ),
         _ => ("🔴", "Đang firing".to_owned()),
     };
-    format!(
-        "{emoji} <b>{}</b> · {text}",
-        escape(&g.severity.to_uppercase())
-    )
+    format!("{emoji} <b>{}</b> · {text}", escape(&g.severity.to_uppercase()))
 }
 
 fn alert_line(a: &AlertView) -> String {
@@ -106,10 +103,7 @@ fn alert_line(a: &AlertView) -> String {
 /// Tin gốc của một Alert Group. `alerts` là các alert đang firing.
 pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>) -> String {
     let title: String = g.title.chars().take(256).collect();
-    let mut lines = vec![
-        status_line(g),
-        format!("<b>#{} {}</b>", g.number, escape(&title)),
-    ];
+    let mut lines = vec![status_line(g), format!("<b>#{} {}</b>", g.number, escape(&title))];
 
     let mut meta = Vec::new();
     if let Some(route) = &g.route_name {
@@ -153,19 +147,10 @@ pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>
 }
 
 fn entry_line(e: &EntryView) -> String {
-    let text = |key: &str| {
-        e.detail
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("?")
-            .to_owned()
-    };
+    let text = |key: &str| e.detail.get(key).and_then(Value::as_str).unwrap_or("?").to_owned();
     match e.kind.as_str() {
         "created" => "🆕 Nhóm mới".to_owned(),
-        "reopened" => format!(
-            "🔁 Mở lại: <code>{}</code> firing lại",
-            escape(&text("alertname"))
-        ),
+        "reopened" => format!("🔁 Mở lại: <code>{}</code> firing lại", escape(&text("alertname"))),
         "resolved" if e.detail.get("by").and_then(Value::as_str) == Some("user") => {
             "✅ Đã resolve bởi người dùng".to_owned()
         }
@@ -214,23 +199,14 @@ pub enum Action {
     Reply { text: String, up_to: i64 },
 }
 
-pub fn plan(
-    has_root: bool,
-    new_hash: &str,
-    sent_hash: Option<&str>,
-    replies: Vec<(String, i64)>,
-) -> Vec<Action> {
+pub fn plan(has_root: bool, new_hash: &str, sent_hash: Option<&str>, replies: Vec<(String, i64)>) -> Vec<Action> {
     let mut actions = Vec::new();
     if !has_root {
         actions.push(Action::SendRoot);
     } else if sent_hash != Some(new_hash) {
         actions.push(Action::EditRoot);
     }
-    actions.extend(
-        replies
-            .into_iter()
-            .map(|(text, up_to)| Action::Reply { text, up_to }),
-    );
+    actions.extend(replies.into_iter().map(|(text, up_to)| Action::Reply { text, up_to }));
     actions
 }
 
@@ -257,10 +233,7 @@ mod tests {
     fn alert(name: &str, pairs: &[(&str, &str)]) -> AlertView {
         AlertView {
             alertname: name.to_owned(),
-            labels: pairs
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
+            labels: pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
         }
     }
 
@@ -290,7 +263,9 @@ mod tests {
         assert!(text.starts_with("🟡 <b>CRITICAL</b> · Đã ack bởi Nguyễn A"));
         assert!(text.contains("Route: ocp-prod · 2 alert đang firing"));
         assert!(!text.contains("Owner:"));
-        assert!(text.ends_with("<a href=\"https://alert.local/dashboard/alerts/00000000-0000-0000-0000-000000000000/\">Xem chi tiết</a>"));
+        assert!(text.ends_with(
+            "<a href=\"https://alert.local/dashboard/alerts/00000000-0000-0000-0000-000000000000/\">Xem chi tiết</a>"
+        ));
     }
 
     #[test]
@@ -301,9 +276,7 @@ mod tests {
     #[test]
     fn root_status_variants() {
         let mut g = group("resolved");
-        assert!(
-            render_root(&g, &[], None).starts_with("✅ <b>CRITICAL</b> · Đã resolve (hệ thống)")
-        );
+        assert!(render_root(&g, &[], None).starts_with("✅ <b>CRITICAL</b> · Đã resolve (hệ thống)"));
         g.resolved_by = Some("user".to_owned());
         assert!(render_root(&g, &[], None).contains("Đã resolve bởi người dùng"));
         let mut g = group("snoozed");
@@ -332,9 +305,7 @@ mod tests {
 
     #[test]
     fn replies_one_per_event_up_to_limit() {
-        let entries: Vec<EntryView> = (1..=5)
-            .map(|i| entry(i, "snooze_ended", json!({})))
-            .collect();
+        let entries: Vec<EntryView> = (1..=5).map(|i| entry(i, "snooze_ended", json!({}))).collect();
         let replies = render_replies(&entries);
         assert_eq!(replies.len(), 5);
         assert_eq!(replies[4].1, 5);
@@ -343,20 +314,12 @@ mod tests {
     #[test]
     fn replies_merge_when_too_many() {
         let entries: Vec<EntryView> = (1..=25)
-            .map(|i| {
-                entry(
-                    i,
-                    "severity_raised",
-                    json!({ "from": "warning", "to": "critical" }),
-                )
-            })
+            .map(|i| entry(i, "severity_raised", json!({ "from": "warning", "to": "critical" })))
             .collect();
         let replies = render_replies(&entries);
         assert_eq!(replies.len(), 1);
         assert_eq!(replies[0].1, 25);
-        assert!(replies[0]
-            .0
-            .starts_with("<b>25 sự kiện:</b>\n… 5 sự kiện cũ hơn"));
+        assert!(replies[0].0.starts_with("<b>25 sự kiện:</b>\n… 5 sự kiện cũ hơn"));
         assert!(replies[0].0.contains("WARNING → <b>CRITICAL</b>"));
     }
 

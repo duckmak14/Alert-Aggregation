@@ -28,10 +28,7 @@ async fn main() -> anyhow::Result<()> {
 
     // sqlx kéo rustls với `ring`, reqwest kéo `aws-lc-rs`: chọn rõ một provider, nếu không rustls sẽ panic
     // khi dựng TLS vì không biết dùng cái nào.
-    if rustls::crypto::aws_lc_rs::default_provider()
-        .install_default()
-        .is_err()
-    {
+    if rustls::crypto::aws_lc_rs::default_provider().install_default().is_err() {
         tracing::warn!("rustls CryptoProvider đã được cài từ trước");
     }
 
@@ -48,20 +45,12 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("chạy migration")?;
     }
-    db::seed_admin(
-        &pool,
-        config.admin_email.as_deref(),
-        config.admin_password.as_deref(),
-    )
-    .await?;
+    db::seed_admin(&pool, config.admin_email.as_deref(), config.admin_password.as_deref()).await?;
 
     worker::spawn(pool.clone());
 
     let telegram = match config.telegram.bot_token.as_deref() {
-        Some(token) => Some(Arc::new(messenger::telegram::Telegram::new(
-            &config.telegram.api_base,
-            token,
-        )?)),
+        Some(token) => Some(Arc::new(messenger::telegram::Telegram::new(&config.telegram.api_base, token)?)),
         None => None,
     };
     if config.public_url.is_none() {
@@ -106,9 +95,7 @@ async fn shutdown_signal() {
     // Pod bị dừng (OpenShift gửi SIGTERM).
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut signal) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
+        if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
             signal.recv().await;
         }
     };

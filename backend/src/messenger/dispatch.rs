@@ -274,20 +274,14 @@ pub fn backoff_seconds(attempts: i32) -> i64 {
 }
 
 /// Ghi lỗi, hẹn lần thử sau. Trả khoảng nghỉ của cả dispatcher (429 thường áp cho cả chat).
-async fn record_failure(
-    d: &Dispatcher,
-    row: &Claimed,
-    error: &TgError,
-) -> anyhow::Result<Duration> {
+async fn record_failure(d: &Dispatcher, row: &Claimed, error: &TgError) -> anyhow::Result<Duration> {
     let attempts = row.attempts + 1;
     let message = error.to_string();
     let (delay, blocked, forget_root, pause): (i64, bool, bool, Duration) = match error {
         TgError::RetryAfter(s) => (*s as i64, false, false, Duration::from_secs(*s)),
         TgError::MessageGone => (0, false, true, PACE),
         TgError::Fatal(_) => (0, true, false, PACE),
-        TgError::Transient(_) | TgError::NotModified => {
-            (backoff_seconds(attempts), false, false, PACE)
-        }
+        TgError::Transient(_) | TgError::NotModified => (backoff_seconds(attempts), false, false, PACE),
     };
     tracing::warn!(group_message = row.id, attempts, blocked, error = %message, "gửi Telegram lỗi");
     sqlx::query(

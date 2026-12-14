@@ -23,11 +23,7 @@ async fn notify(conn: &mut PgConnection) -> sqlx::Result<()> {
 /// Đánh dấu tin của nhóm cần đối chiếu lại. Nhóm đang mở chưa có tin mà Route có Destination (đang bật) thì tạo tin.
 /// `entry_id`: sự kiện timeline vừa ghi — tin mới tạo bắt đầu con trỏ reply từ đó (không reply cho chính sự kiện tạo ra nó).
 /// Gọi trong transaction đang giữ `groups::lock`.
-pub async fn mark_dirty(
-    conn: &mut PgConnection,
-    group_id: Uuid,
-    entry_id: Option<i64>,
-) -> sqlx::Result<()> {
+pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Option<i64>) -> sqlx::Result<()> {
     let updated = sqlx::query(
         "UPDATE group_messages SET dirty = TRUE, version = version + 1, updated_at = now() \
          WHERE alert_group_id = $1 AND destination_id IS NOT NULL",
@@ -86,10 +82,7 @@ pub async fn attach_open_groups(conn: &mut PgConnection, route_id: Uuid) -> sqlx
 
 /// Destination vừa sửa (chat / topic) hoặc gửi thử thành công: mở lại các tin bị chặn; tin **chưa gửi** được
 /// chuyển sang chat / topic mới (tin đã gửi gắn cố định với nơi cũ).
-pub async fn release_destination(
-    conn: &mut PgConnection,
-    destination_id: Uuid,
-) -> sqlx::Result<()> {
+pub async fn release_destination(conn: &mut PgConnection, destination_id: Uuid) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE group_messages m SET \
            chat_id = CASE WHEN m.message_id IS NULL THEN d.chat_id ELSE m.chat_id END, \

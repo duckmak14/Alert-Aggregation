@@ -59,9 +59,7 @@ pub struct Telegram {
 
 impl Telegram {
     pub fn new(api_base: &str, token: &str) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()?;
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
         Ok(Self {
             http,
             base: format!("{api_base}/bot{token}"),
@@ -88,9 +86,7 @@ impl Telegram {
             .get("description")
             .and_then(Value::as_str)
             .unwrap_or("lỗi không rõ");
-        let retry_after = value
-            .pointer("/parameters/retry_after")
-            .and_then(Value::as_u64);
+        let retry_after = value.pointer("/parameters/retry_after").and_then(Value::as_u64);
         Err(classify(status, description, retry_after))
     }
 
@@ -112,8 +108,7 @@ impl Telegram {
             body["message_thread_id"] = json!(thread);
         }
         if let Some(message_id) = reply_to {
-            body["reply_parameters"] =
-                json!({ "message_id": message_id, "allow_sending_without_reply": false });
+            body["reply_parameters"] = json!({ "message_id": message_id, "allow_sending_without_reply": false });
         }
         let result = self.call("sendMessage", body).await?;
         result
@@ -122,12 +117,7 @@ impl Telegram {
             .ok_or_else(|| TgError::Transient("sendMessage: phản hồi thiếu message_id".to_owned()))
     }
 
-    pub async fn edit_message_text(
-        &self,
-        chat_id: i64,
-        message_id: i64,
-        text: &str,
-    ) -> Result<(), TgError> {
+    pub async fn edit_message_text(&self, chat_id: i64, message_id: i64, text: &str) -> Result<(), TgError> {
         let body = json!({
             "chat_id": chat_id,
             "message_id": message_id,
@@ -152,10 +142,7 @@ mod tests {
             classify(429, "Too Many Requests: retry after 17", Some(17)),
             TgError::RetryAfter(17)
         );
-        assert_eq!(
-            classify(429, "Too Many Requests", None),
-            TgError::RetryAfter(5)
-        );
+        assert_eq!(classify(429, "Too Many Requests", None), TgError::RetryAfter(5));
         assert_eq!(
             classify(
                 400,
@@ -180,14 +167,8 @@ mod tests {
             classify(403, "Forbidden: bot was kicked from the group chat", None),
             TgError::Fatal(_)
         ));
-        assert!(matches!(
-            classify(401, "Unauthorized", None),
-            TgError::Transient(_)
-        ));
-        assert!(matches!(
-            classify(502, "Bad Gateway", None),
-            TgError::Transient(_)
-        ));
+        assert!(matches!(classify(401, "Unauthorized", None), TgError::Transient(_)));
+        assert!(matches!(classify(502, "Bad Gateway", None), TgError::Transient(_)));
     }
 
     #[test]
@@ -195,8 +176,6 @@ mod tests {
         let t = Telegram::new("https://api.telegram.org", "123:SECRET").unwrap();
         assert!(t.base.ends_with("123:SECRET"));
         // Thông báo lỗi chỉ gồm mã + description, không có base URL.
-        assert!(
-            !format!("{}", classify(400, "Bad Request: chat not found", None)).contains("SECRET")
-        );
+        assert!(!format!("{}", classify(400, "Bad Request: chat not found", None)).contains("SECRET"));
     }
 }

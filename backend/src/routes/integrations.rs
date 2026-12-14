@@ -52,10 +52,7 @@ async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<IntegrationDto> {
         .ok_or_else(|| AppError::NotFound("Không tìm thấy Integration.".to_owned()))
 }
 
-pub async fn list(
-    _user: CurrentUser,
-    State(state): State<AppState>,
-) -> AppResult<Json<Vec<IntegrationDto>>> {
+pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<IntegrationDto>>> {
     let items = sqlx::query_as(&format!("{SELECT_INTEGRATION} ORDER BY i.name"))
         .fetch_all(&state.pool)
         .await?;
@@ -85,18 +82,13 @@ fn validate_kind(kind: Option<&str>) -> AppResult<String> {
     if KINDS.contains(&kind.as_str()) {
         Ok(kind)
     } else {
-        Err(AppError::BadRequest(format!(
-            "kind phải là một trong: {}",
-            KINDS.join(", ")
-        )))
+        Err(AppError::BadRequest(format!("kind phải là một trong: {}", KINDS.join(", "))))
     }
 }
 
 fn validate_labels(labels: Labels) -> AppResult<Labels> {
     match labels.keys().find(|k| !valid_label_name(k)) {
-        Some(bad) => Err(AppError::BadRequest(format!(
-            "Tên label không hợp lệ: `{bad}`."
-        ))),
+        Some(bad) => Err(AppError::BadRequest(format!("Tên label không hợp lệ: `{bad}`."))),
         None => Ok(labels),
     }
 }
@@ -136,10 +128,7 @@ pub async fn create(
     .await?;
 
     let integration = fetch_one(&state, id).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(IntegrationWithToken { integration, token }),
-    ))
+    Ok((StatusCode::CREATED, Json(IntegrationWithToken { integration, token })))
 }
 
 #[derive(Deserialize)]
@@ -163,10 +152,7 @@ pub async fn update(
     user.require_admin()?;
     let current = fetch_one(&state, id).await?;
 
-    let name = body
-        .name
-        .map(|n| n.trim().to_owned())
-        .unwrap_or(current.name);
+    let name = body.name.map(|n| n.trim().to_owned()).unwrap_or(current.name);
     if name.is_empty() {
         return Err(AppError::BadRequest("Nhập tên Integration.".to_owned()));
     }
@@ -178,8 +164,7 @@ pub async fn update(
         Some(labels) => validate_labels(labels)?,
         None => current.static_labels.0,
     };
-    let keep =
-        |new: Option<String>, old: Option<String>| if new.is_some() { clean(new) } else { old };
+    let keep = |new: Option<String>, old: Option<String>| if new.is_some() { clean(new) } else { old };
 
     sqlx::query(
         "UPDATE integrations SET name = $2, kind = $3, cluster = $4, environment = $5, description = $6, \
@@ -219,11 +204,7 @@ pub async fn rotate_token(
 }
 
 /// Xoá Integration kèm alert và snapshot của nó; nhóm mở còn lại được hệ thống resolve ở lượt quét kế tiếp.
-pub async fn remove(
-    user: CurrentUser,
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> AppResult<StatusCode> {
+pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): Path<Uuid>) -> AppResult<StatusCode> {
     user.require_admin()?;
     let result = sqlx::query("DELETE FROM integrations WHERE id = $1")
         .bind(id)
