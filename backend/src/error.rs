@@ -29,10 +29,17 @@ impl IntoResponse for AppError {
             AppError::Conflict(m) => (StatusCode::CONFLICT, m),
             AppError::Internal(error) => {
                 tracing::error!(error = ?error, "internal error");
-                (StatusCode::INTERNAL_SERVER_ERROR, "Lỗi hệ thống.".to_owned())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Lỗi hệ thống.".to_owned(),
+                )
             }
         };
-        (status, Json(json!({ "status": status.as_u16(), "message": message }))).into_response()
+        (
+            status,
+            Json(json!({ "status": status.as_u16(), "message": message })),
+        )
+            .into_response()
     }
 }
 

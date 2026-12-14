@@ -27,7 +27,9 @@ impl Matcher {
         let input = input.trim();
         let name_end = input
             .char_indices()
-            .find(|(i, c)| !(c.is_ascii_alphanumeric() || *c == '_') || (*i == 0 && c.is_ascii_digit()))
+            .find(|(i, c)| {
+                !(c.is_ascii_alphanumeric() || *c == '_') || (*i == 0 && c.is_ascii_digit())
+            })
             .map(|(i, _)| i)
             .unwrap_or(input.len());
         let name = &input[..name_end];
@@ -35,14 +37,21 @@ impl Matcher {
             return Err(format!("Matcher `{input}`: thiếu tên label."));
         }
         let rest = input[name_end..].trim_start();
-        let (op, rest) = [("=~", Op::Re), ("!~", Op::Nre), ("!=", Op::Ne), ("=", Op::Eq)]
-            .into_iter()
-            .find_map(|(token, op)| rest.strip_prefix(token).map(|r| (op, r)))
-            .ok_or_else(|| format!("Matcher `{input}`: cần một toán tử =, !=, =~ hoặc !~."))?;
+        let (op, rest) = [
+            ("=~", Op::Re),
+            ("!~", Op::Nre),
+            ("!=", Op::Ne),
+            ("=", Op::Eq),
+        ]
+        .into_iter()
+        .find_map(|(token, op)| rest.strip_prefix(token).map(|r| (op, r)))
+        .ok_or_else(|| format!("Matcher `{input}`: cần một toán tử =, !=, =~ hoặc !~."))?;
         let raw = rest.trim();
         let value = match raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
             Some(quoted) => quoted.replace("\\\"", "\"").replace("\\\\", "\\"),
-            None if raw.contains('"') => return Err(format!("Matcher `{input}`: dấu nháy không khớp.")),
+            None if raw.contains('"') => {
+                return Err(format!("Matcher `{input}`: dấu nháy không khớp."))
+            }
             None => raw.to_owned(),
         };
         let regex = match op {
@@ -86,12 +95,18 @@ impl fmt::Display for Matcher {
 }
 
 pub fn parse_all(matchers: &[String]) -> Result<Vec<Matcher>, String> {
-    matchers.iter().filter(|m| !m.trim().is_empty()).map(|m| Matcher::parse(m)).collect()
+    matchers
+        .iter()
+        .filter(|m| !m.trim().is_empty())
+        .map(|m| Matcher::parse(m))
+        .collect()
 }
 
 pub fn valid_label_name(name: &str) -> bool {
     let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
@@ -158,17 +173,31 @@ mod tests {
     use super::*;
 
     fn labels(pairs: &[(&str, &str)]) -> Labels {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn parses_and_matches() {
-        let l = labels(&[("severity", "critical"), ("namespace", "openshift-monitoring")]);
-        assert!(Matcher::parse(r#"severity="critical""#).unwrap().matches(&l));
+        let l = labels(&[
+            ("severity", "critical"),
+            ("namespace", "openshift-monitoring"),
+        ]);
+        assert!(Matcher::parse(r#"severity="critical""#)
+            .unwrap()
+            .matches(&l));
         assert!(Matcher::parse("severity = critical").unwrap().matches(&l));
-        assert!(!Matcher::parse(r#"severity!="critical""#).unwrap().matches(&l));
-        assert!(Matcher::parse(r#"namespace=~"openshift-.*""#).unwrap().matches(&l));
-        assert!(!Matcher::parse(r#"namespace=~"openshift""#).unwrap().matches(&l)); // regex neo hai đầu
+        assert!(!Matcher::parse(r#"severity!="critical""#)
+            .unwrap()
+            .matches(&l));
+        assert!(Matcher::parse(r#"namespace=~"openshift-.*""#)
+            .unwrap()
+            .matches(&l));
+        assert!(!Matcher::parse(r#"namespace=~"openshift""#)
+            .unwrap()
+            .matches(&l)); // regex neo hai đầu
         assert!(Matcher::parse(r#"team!~"db|infra""#).unwrap().matches(&l));
         assert!(Matcher::parse(r#"team="""#).unwrap().matches(&l)); // label thiếu = chuỗi rỗng
     }
@@ -194,7 +223,10 @@ mod tests {
         let route = |name: &str, matchers: &[&str], group_by: &[&str]| Route {
             id: Uuid::new_v4(),
             name: name.to_owned(),
-            matchers: matchers.iter().map(|m| Matcher::parse(m).unwrap()).collect(),
+            matchers: matchers
+                .iter()
+                .map(|m| Matcher::parse(m).unwrap())
+                .collect(),
             group_by: group_by.iter().map(|s| s.to_string()).collect(),
             reopen_window_minutes: 60,
         };
@@ -202,12 +234,25 @@ mod tests {
             route("db", &[r#"team="db""#], &["cluster", "namespace"]),
             route("default", &[], &["alertname"]),
         ];
-        let a = labels(&[("alertname", "PgDown"), ("team", "db"), ("cluster", "prod"), ("namespace", "pg")]);
-        let b = labels(&[("alertname", "PgLag"), ("team", "db"), ("cluster", "prod"), ("namespace", "pg")]);
+        let a = labels(&[
+            ("alertname", "PgDown"),
+            ("team", "db"),
+            ("cluster", "prod"),
+            ("namespace", "pg"),
+        ]);
+        let b = labels(&[
+            ("alertname", "PgLag"),
+            ("team", "db"),
+            ("cluster", "prod"),
+            ("namespace", "pg"),
+        ]);
         let r = select(&routes, &a).unwrap();
         assert_eq!(r.name, "db");
         let (ka, kb) = (r.group_key(&a), r.group_key(&b));
-        assert_eq!(ka.hash, kb.hash, "khác alertname vẫn cùng nhóm vì Group key là cluster + namespace");
+        assert_eq!(
+            ka.hash, kb.hash,
+            "khác alertname vẫn cùng nhóm vì Group key là cluster + namespace"
+        );
         assert_eq!(r.title(&ka, "PgDown"), "prod · pg");
 
         let c = labels(&[("alertname", "NodeDown")]);

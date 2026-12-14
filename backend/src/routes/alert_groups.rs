@@ -72,7 +72,13 @@ const STATUSES: [&str; 4] = ["firing", "acknowledged", "snoozed", "resolved"];
 
 fn push_filters(qb: &mut QueryBuilder<'_, Postgres>, q: &ListQuery) -> AppResult<()> {
     qb.push(" WHERE TRUE");
-    match q.status.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("open") {
+    match q
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("open")
+    {
         "all" => {}
         "open" => {
             qb.push(" AND g.status <> 'resolved'");
@@ -82,11 +88,14 @@ fn push_filters(qb: &mut QueryBuilder<'_, Postgres>, q: &ListQuery) -> AppResult
             if let Some(bad) = statuses.iter().find(|s| !STATUSES.contains(&s.as_str())) {
                 return Err(AppError::BadRequest(format!("status không hợp lệ: {bad}")));
             }
-            qb.push(" AND g.status = ANY(").push_bind(statuses).push(")");
+            qb.push(" AND g.status = ANY(")
+                .push_bind(statuses)
+                .push(")");
         }
     }
     if let Some(severity) = q.severity.as_ref().filter(|v| !v.is_empty()) {
-        qb.push(" AND g.severity = ").push_bind(severity.to_lowercase());
+        qb.push(" AND g.severity = ")
+            .push_bind(severity.to_lowercase());
     }
     if let Some(route_id) = q.route_id {
         qb.push(" AND g.route_id = ").push_bind(route_id);
@@ -186,7 +195,10 @@ pub struct Summary {
     top_alertnames: Vec<NameCount>,
 }
 
-pub async fn summary(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Summary>> {
+pub async fn summary(
+    _user: CurrentUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Summary>> {
     let totals: Totals = sqlx::query_as(
         "SELECT \
            COUNT(*) FILTER (WHERE status <> 'resolved') AS open, \
@@ -307,7 +319,11 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(GroupDetails { group, alerts, timeline })
+    Ok(GroupDetails {
+        group,
+        alerts,
+        timeline,
+    })
 }
 
 pub async fn details(
@@ -338,7 +354,8 @@ pub async fn command(
     let body: CommandBody = if body.iter().all(u8::is_ascii_whitespace) {
         CommandBody::default()
     } else {
-        serde_json::from_slice(&body).map_err(|e| AppError::BadRequest(format!("Body không hợp lệ: {e}")))?
+        serde_json::from_slice(&body)
+            .map_err(|e| AppError::BadRequest(format!("Body không hợp lệ: {e}")))?
     };
     let command = match action.as_str() {
         "ack" => Command::Ack,
@@ -346,8 +363,12 @@ pub async fn command(
         "snooze" => {
             let until = match (body.until, body.minutes) {
                 (Some(t), _) => Some(t),
-                (None, Some(m)) if (1..=60 * 24 * 90).contains(&m) => Some(Utc::now() + Duration::minutes(m)),
-                (None, Some(_)) => return Err(AppError::BadRequest("minutes từ 1 đến 129600.".to_owned())),
+                (None, Some(m)) if (1..=60 * 24 * 90).contains(&m) => {
+                    Some(Utc::now() + Duration::minutes(m))
+                }
+                (None, Some(_)) => {
+                    return Err(AppError::BadRequest("minutes từ 1 đến 129600.".to_owned()))
+                }
                 (None, None) => None,
             };
             Command::Snooze(until)

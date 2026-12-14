@@ -44,10 +44,15 @@ async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<RouteDto> {
         .ok_or_else(|| AppError::NotFound("Không tìm thấy Route.".to_owned()))
 }
 
-pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<RouteDto>>> {
-    let items = sqlx::query_as(&format!("{SELECT_ROUTE} ORDER BY r.is_default, r.position, r.name"))
-        .fetch_all(&state.pool)
-        .await?;
+pub async fn list(
+    _user: CurrentUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<RouteDto>>> {
+    let items = sqlx::query_as(&format!(
+        "{SELECT_ROUTE} ORDER BY r.is_default, r.position, r.name"
+    ))
+    .fetch_all(&state.pool)
+    .await?;
     Ok(Json(items))
 }
 
@@ -63,12 +68,21 @@ pub struct RouteInput {
 }
 
 /// Chuẩn hoá matcher (dạng `name="value"`) và Group key; báo lỗi dễ hiểu.
-fn normalize(matchers: Vec<String>, group_by: Vec<String>) -> AppResult<(Vec<String>, Vec<String>)> {
+fn normalize(
+    matchers: Vec<String>,
+    group_by: Vec<String>,
+) -> AppResult<(Vec<String>, Vec<String>)> {
     let parsed = matchers::parse_all(&matchers).map_err(AppError::BadRequest)?;
     let mut labels: Vec<String> = Vec::new();
-    for label in group_by.into_iter().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()) {
+    for label in group_by
+        .into_iter()
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+    {
         if !valid_label_name(&label) {
-            return Err(AppError::BadRequest(format!("Group key: tên label không hợp lệ `{label}`.")));
+            return Err(AppError::BadRequest(format!(
+                "Group key: tên label không hợp lệ `{label}`."
+            )));
         }
         if !labels.contains(&label) {
             labels.push(label);
@@ -81,7 +95,9 @@ fn validate_window(minutes: i32) -> AppResult<i32> {
     if (0..=7 * 24 * 60).contains(&minutes) {
         Ok(minutes)
     } else {
-        Err(AppError::BadRequest("Reopen window từ 0 đến 10080 phút.".to_owned()))
+        Err(AppError::BadRequest(
+            "Reopen window từ 0 đến 10080 phút.".to_owned(),
+        ))
     }
 }
 
@@ -97,10 +113,13 @@ pub async fn create(
     }
     let (matchers, group_by) = normalize(
         body.matchers.unwrap_or_default(),
-        body.group_by.unwrap_or_else(|| vec!["alertname".to_owned()]),
+        body.group_by
+            .unwrap_or_else(|| vec!["alertname".to_owned()]),
     )?;
     if matchers.is_empty() {
-        return Err(AppError::BadRequest("Route cần ít nhất một matcher (Route mặc định đã bắt mọi alert).".to_owned()));
+        return Err(AppError::BadRequest(
+            "Route cần ít nhất một matcher (Route mặc định đã bắt mọi alert).".to_owned(),
+        ));
     }
     let id = Uuid::new_v4();
     sqlx::query(
@@ -127,7 +146,10 @@ pub async fn update(
 ) -> AppResult<Json<RouteDto>> {
     user.require_admin()?;
     let current = fetch_one(&state, id).await?;
-    let name = body.name.map(|n| n.trim().to_owned()).unwrap_or(current.name);
+    let name = body
+        .name
+        .map(|n| n.trim().to_owned())
+        .unwrap_or(current.name);
     if name.is_empty() {
         return Err(AppError::BadRequest("Nhập tên Route.".to_owned()));
     }
@@ -136,10 +158,14 @@ pub async fn update(
         body.group_by.unwrap_or(current.group_by),
     )?;
     if current.is_default && !matchers.is_empty() {
-        return Err(AppError::BadRequest("Route mặc định không có matcher.".to_owned()));
+        return Err(AppError::BadRequest(
+            "Route mặc định không có matcher.".to_owned(),
+        ));
     }
     if !current.is_default && matchers.is_empty() {
-        return Err(AppError::BadRequest("Route cần ít nhất một matcher.".to_owned()));
+        return Err(AppError::BadRequest(
+            "Route cần ít nhất một matcher.".to_owned(),
+        ));
     }
     // Đổi Group key không gộp / tách các nhóm đang mở: chỉ áp dụng cho alert mới.
     sqlx::query(
@@ -158,14 +184,20 @@ pub async fn update(
     Ok(Json(fetch_one(&state, id).await?))
 }
 
-pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): Path<Uuid>) -> AppResult<StatusCode> {
+pub async fn remove(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> AppResult<StatusCode> {
     user.require_admin()?;
     let result = sqlx::query("DELETE FROM routes WHERE id = $1 AND NOT is_default")
         .bind(id)
         .execute(&state.pool)
         .await?;
     if result.rows_affected() == 0 {
-        return Err(AppError::BadRequest("Không tìm thấy Route, hoặc đó là Route mặc định.".to_owned()));
+        return Err(AppError::BadRequest(
+            "Không tìm thấy Route, hoặc đó là Route mặc định.".to_owned(),
+        ));
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -186,7 +218,11 @@ pub async fn test(
     let route = matchers::select(&routes, &body.labels)
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("thiếu Route mặc định")))?;
     let key = route.group_key(&body.labels);
-    let alertname = body.labels.get("alertname").map(String::as_str).unwrap_or("unknown");
+    let alertname = body
+        .labels
+        .get("alertname")
+        .map(String::as_str)
+        .unwrap_or("unknown");
     Ok(Json(json!({
         "routeId": route.id,
         "routeName": route.name,

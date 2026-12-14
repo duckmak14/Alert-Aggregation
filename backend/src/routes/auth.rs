@@ -65,9 +65,10 @@ pub async fn login(
 
     // bcrypt tốn CPU: chạy ngoài luồng async.
     let hash = user.password_hash.clone();
-    let ok = tokio::task::spawn_blocking(move || bcrypt::verify(body.password, &hash).unwrap_or(false))
-        .await
-        .map_err(|e| AppError::Internal(e.into()))?;
+    let ok =
+        tokio::task::spawn_blocking(move || bcrypt::verify(body.password, &hash).unwrap_or(false))
+            .await
+            .map_err(|e| AppError::Internal(e.into()))?;
     if !ok {
         return Err(invalid());
     }

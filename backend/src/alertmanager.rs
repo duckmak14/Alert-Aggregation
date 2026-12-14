@@ -22,7 +22,9 @@ pub struct WebhookPayload {
 
 impl WebhookPayload {
     pub fn all_resolved(&self) -> bool {
-        self.status.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("resolved"))
+        self.status
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("resolved"))
     }
 }
 
@@ -80,7 +82,9 @@ impl AmAlert {
             severity: label("severity").map(|s| s.to_lowercase()),
             namespace: label("namespace"),
             // OpenShift: pod / node; VM (node_exporter...): instance.
-            instance: label("instance").or_else(|| label("pod")).or_else(|| label("node")),
+            instance: label("instance")
+                .or_else(|| label("pod"))
+                .or_else(|| label("node")),
             // Alert đang firing có endsAt = "0001-01-01T00:00:00Z" hoặc thời điểm hết hạn dự kiến: bỏ qua.
             ends_at: self.ends_at.filter(|t| !firing && t.year() > 1),
             starts_at: self.starts_at,
@@ -114,7 +118,10 @@ pub fn severity_rank(level: &str) -> u8 {
 }
 
 fn fingerprint_of(labels: &Labels) -> String {
-    let joined: String = labels.iter().map(|(k, v)| format!("{k}={v}\u{1f}")).collect();
+    let joined: String = labels
+        .iter()
+        .map(|(k, v)| format!("{k}={v}\u{1f}"))
+        .collect();
     hash_token(&joined)[..16].to_owned()
 }
 
@@ -143,12 +150,20 @@ mod tests {
         );
         assert!(!p.all_resolved());
         let static_labels = Labels::from([("cluster".to_owned(), "ocp-prod".to_owned())]);
-        let a = p.alerts.into_iter().next().unwrap().into_incoming(&static_labels);
+        let a = p
+            .alerts
+            .into_iter()
+            .next()
+            .unwrap()
+            .into_incoming(&static_labels);
         assert!(a.firing);
         assert_eq!(a.fingerprint, "abc123");
         assert_eq!(a.severity.as_deref(), Some("warning"));
         assert_eq!(a.instance.as_deref(), Some("api-1"));
-        assert_eq!(a.labels.get("cluster").map(String::as_str), Some("ocp-prod"));
+        assert_eq!(
+            a.labels.get("cluster").map(String::as_str),
+            Some("ocp-prod")
+        );
         assert_eq!(a.ends_at, None);
     }
 
@@ -160,7 +175,12 @@ mod tests {
         );
         assert!(p.all_resolved());
         let static_labels = Labels::from([("cluster".to_owned(), "b".to_owned())]);
-        let a = p.alerts.into_iter().next().unwrap().into_incoming(&static_labels);
+        let a = p
+            .alerts
+            .into_iter()
+            .next()
+            .unwrap()
+            .into_incoming(&static_labels);
         assert!(!a.firing);
         assert_eq!(a.labels["cluster"], "a");
         assert!(a.ends_at.is_some());

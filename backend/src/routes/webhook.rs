@@ -27,13 +27,15 @@ pub async fn receive(
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<(StatusCode, Json<Value>)> {
-    let token = bearer(&headers).ok_or_else(|| AppError::Unauthorized("Thiếu token Integration.".to_owned()))?;
-    let integration: Option<(Uuid, bool)> = sqlx::query_as("SELECT id, enabled FROM integrations WHERE token_hash = $1")
-        .bind(hash_token(token))
-        .fetch_optional(&state.pool)
-        .await?;
-    let (integration_id, enabled) =
-        integration.ok_or_else(|| AppError::Unauthorized("Token Integration không hợp lệ.".to_owned()))?;
+    let token = bearer(&headers)
+        .ok_or_else(|| AppError::Unauthorized("Thiếu token Integration.".to_owned()))?;
+    let integration: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, enabled FROM integrations WHERE token_hash = $1")
+            .bind(hash_token(token))
+            .fetch_optional(&state.pool)
+            .await?;
+    let (integration_id, enabled) = integration
+        .ok_or_else(|| AppError::Unauthorized("Token Integration không hợp lệ.".to_owned()))?;
     if !enabled {
         return Err(AppError::Forbidden);
     }
@@ -42,7 +44,11 @@ pub async fn receive(
     let text = String::from_utf8_lossy(&body).replace('\0', "");
     // Chỉ để hiển thị danh sách; body hỏng vẫn được lưu và worker đánh dấu failed.
     let peek: Option<Value> = serde_json::from_str(&text).ok();
-    let group_key = peek.as_ref().and_then(|v| v.get("groupKey")).and_then(Value::as_str).map(str::to_owned);
+    let group_key = peek
+        .as_ref()
+        .and_then(|v| v.get("groupKey"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let alert_count = peek
         .as_ref()
         .and_then(|v| v.get("alerts"))
@@ -63,7 +69,10 @@ pub async fn receive(
         .bind(integration_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await?;
+    sqlx::query("SELECT pg_notify($1, '')")
+        .bind(CHANNEL)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
 
     Ok((StatusCode::ACCEPTED, Json(json!({ "snapshotId": id }))))

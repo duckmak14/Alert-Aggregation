@@ -12,7 +12,10 @@ pub fn spawn(pool: PgPool) {
     tokio::spawn(async move {
         loop {
             if let Err(error) = run(&pool).await {
-                tracing::error!(error = format!("{error:#}"), "worker dừng, chạy lại sau 5 s");
+                tracing::error!(
+                    error = format!("{error:#}"),
+                    "worker dừng, chạy lại sau 5 s"
+                );
                 tokio::time::sleep(POLL).await;
             }
         }

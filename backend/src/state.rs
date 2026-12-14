@@ -1,4 +1,5 @@
 use crate::auth::Jwt;
+use crate::messenger::telegram::Telegram;
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -6,4 +7,7 @@ use std::sync::Arc;
 pub struct AppState {
     pub pool: PgPool,
     pub jwt: Arc<Jwt>,
+    /// Có khi đã cấu hình Telegram:BotToken (kể cả khi Telegram:Enabled=false): dùng cho nút gửi tin thử.
+    pub telegram: Option<Arc<Telegram>>,
+    pub public_url: Option<String>,
 }

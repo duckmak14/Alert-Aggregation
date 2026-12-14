@@ -1,8 +1,11 @@
 //! "Groups writer": xử lý snapshot, định tuyến, gom Alert Group, vòng đời và lệnh của người dùng.
 //! Mọi thay đổi Alert Group chạy trong transaction giữ `GROUPS_LOCK` (advisory lock), nên chỉ một nơi ghi tại một thời điểm.
-use crate::alertmanager::{is_heartbeat, severity_level, severity_rank, Incoming, Labels, WebhookPayload};
+use crate::alertmanager::{
+    is_heartbeat, severity_level, severity_rank, Incoming, Labels, WebhookPayload,
+};
 use crate::error::{AppError, AppResult};
 use crate::matchers::{self, Route};
+use crate::messenger;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -34,17 +37,19 @@ async fn timeline(
     actor: Option<Uuid>,
     detail: Value,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO timeline_entries (alert_group_id, kind, loud, actor_id, detail) VALUES ($1, $2, $3, $4, $5)",
+    let entry_id: i64 = sqlx::query_scalar(
+        "INSERT INTO timeline_entries (alert_group_id, kind, loud, actor_id, detail) VALUES ($1, $2, $3, $4, $5) \
+         RETURNING id",
     )
     .bind(group_id)
     .bind(kind)
     .bind(loud)
     .bind(actor)
     .bind(DbJson(detail))
-    .execute(conn)
+    .fetch_one(&mut *conn)
     .await?;
-    Ok(())
+    // Mọi sự kiện đều có thể đổi nội dung tin gốc trên Telegram.
+    messenger::mark_dirty(conn, group_id, Some(entry_id)).await
 }
 
 #[derive(FromRow)]
@@ -108,12 +113,17 @@ struct ResolvedAlert {
     alert_group_id: Option<Uuid>,
 }
 
-pub async fn process_snapshot(conn: &mut PgConnection, snap: &SnapshotRow) -> anyhow::Result<Outcome> {
-    let payload: WebhookPayload = serde_json::from_str(&snap.body).context("body không phải payload webhook Alertmanager")?;
-    let static_labels: DbJson<Labels> = sqlx::query_scalar("SELECT static_labels FROM integrations WHERE id = $1")
-        .bind(snap.integration_id)
-        .fetch_one(&mut *conn)
-        .await?;
+pub async fn process_snapshot(
+    conn: &mut PgConnection,
+    snap: &SnapshotRow,
+) -> anyhow::Result<Outcome> {
+    let payload: WebhookPayload =
+        serde_json::from_str(&snap.body).context("body không phải payload webhook Alertmanager")?;
+    let static_labels: DbJson<Labels> =
+        sqlx::query_scalar("SELECT static_labels FROM integrations WHERE id = $1")
+            .bind(snap.integration_id)
+            .fetch_one(&mut *conn)
+            .await?;
     let routes = load_routes(conn).await?;
 
     let all_resolved = payload.all_resolved();
@@ -144,8 +154,11 @@ pub async fn process_snapshot(conn: &mut PgConnection, snap: &SnapshotRow) -> an
 
         match (existing, alert.firing) {
             (None, true) => {
-                let id = insert_alert(conn, snap.integration_id, am_group_key.as_deref(), &alert).await?;
-                touched.insert(route_alert(conn, &routes, id, &alert.labels, &alert.alertname, None).await?);
+                let id = insert_alert(conn, snap.integration_id, am_group_key.as_deref(), &alert)
+                    .await?;
+                touched.insert(
+                    route_alert(conn, &routes, id, &alert.labels, &alert.alertname, None).await?,
+                );
             }
             (None, false) => outcome.dropped += 1,
             (Some(e), true) if e.status == "firing" => {
@@ -156,19 +169,25 @@ pub async fn process_snapshot(conn: &mut PgConnection, snap: &SnapshotRow) -> an
                     }
                     // Nhóm đã bị xoá: định tuyến lại.
                     None => {
-                        touched.insert(route_alert(conn, &routes, e.id, &alert.labels, &alert.alertname, None).await?);
+                        touched.insert(
+                            route_alert(conn, &routes, e.id, &alert.labels, &alert.alertname, None)
+                                .await?,
+                        );
                     }
                 }
             }
             (Some(e), true) => {
                 // Bản gửi lại của lần firing đã được Alertmanager resolve → bỏ qua.
-                let replay = e.starts_at == alert.starts_at && e.resolved_reason.as_deref() == Some("alertmanager");
+                let replay = e.starts_at == alert.starts_at
+                    && e.resolved_reason.as_deref() == Some("alertmanager");
                 if replay {
                     outcome.dropped += 1;
                     continue;
                 }
                 refresh_alert(conn, e.id, am_group_key.as_deref(), &alert).await?;
-                touched.insert(route_alert(conn, &routes, e.id, &alert.labels, &alert.alertname, None).await?);
+                touched.insert(
+                    route_alert(conn, &routes, e.id, &alert.labels, &alert.alertname, None).await?,
+                );
             }
             (Some(e), false) if e.status == "firing" && alert.starts_at >= e.starts_at => {
                 let resolved: Vec<ResolvedAlert> = sqlx::query_as(
@@ -269,7 +288,12 @@ async fn insert_alert(
 }
 
 /// Alert firing được nhắc lại (hoặc firing lại): cập nhật label, đánh dấu có mặt.
-async fn refresh_alert(conn: &mut PgConnection, id: Uuid, am_group_key: Option<&str>, a: &Incoming) -> sqlx::Result<()> {
+async fn refresh_alert(
+    conn: &mut PgConnection,
+    id: Uuid,
+    am_group_key: Option<&str>,
+    a: &Incoming,
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE alerts SET status = 'firing', resolved_reason = NULL, ends_at = NULL, missing_since = NULL, \
            last_seen_at = now(), am_group_key = COALESCE($2, am_group_key), alertname = $3, severity = $4, \
@@ -333,7 +357,8 @@ async fn route_alert(
     alertname: &str,
     after_manual_resolve_of: Option<i64>,
 ) -> anyhow::Result<Uuid> {
-    let route = matchers::select(routes, labels).context("không có Route nào khớp (thiếu Route mặc định?)")?;
+    let route = matchers::select(routes, labels)
+        .context("không có Route nào khớp (thiếu Route mặc định?)")?;
     let key = route.group_key(labels);
 
     let open: Option<Uuid> = sqlx::query_scalar(
@@ -345,7 +370,15 @@ async fn route_alert(
     .await?;
 
     let group_id = if let Some(gid) = open {
-        timeline(conn, gid, "alert_added", false, None, json!({ "alertId": alert_id, "alertname": alertname })).await?;
+        timeline(
+            conn,
+            gid,
+            "alert_added",
+            false,
+            None,
+            json!({ "alertId": alert_id, "alertname": alertname }),
+        )
+        .await?;
         gid
     } else {
         let reopen: Option<ReopenCandidate> = sqlx::query_as(
@@ -362,7 +395,8 @@ async fn route_alert(
 
         if let Some(g) = reopen.filter(|_| after_manual_resolve_of.is_none()) {
             // Giữ Owner nếu nhóm đã được ack trước khi hệ thống resolve.
-            let acked = g.status_before_resolve.as_deref() == Some("acknowledged") && g.owner_id.is_some();
+            let acked =
+                g.status_before_resolve.as_deref() == Some("acknowledged") && g.owner_id.is_some();
             sqlx::query(
                 "UPDATE alert_groups SET status = $2, owner_id = CASE WHEN $2 = 'acknowledged' THEN owner_id END, \
                    resolved_by = NULL, resolved_at = NULL, status_before_resolve = NULL, snoozed_until = NULL, \
@@ -373,13 +407,22 @@ async fn route_alert(
             .bind(if acked { "acknowledged" } else { "firing" })
             .execute(&mut *conn)
             .await?;
-            timeline(conn, g.id, "reopened", true, None, json!({ "alertId": alert_id, "alertname": alertname })).await?;
+            timeline(
+                conn,
+                g.id,
+                "reopened",
+                true,
+                None,
+                json!({ "alertId": alert_id, "alertname": alertname }),
+            )
+            .await?;
             g.id
         } else {
             let gid = Uuid::new_v4();
-            let number: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM alert_groups")
-                .fetch_one(&mut *conn)
-                .await?;
+            let number: i64 =
+                sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM alert_groups")
+                    .fetch_one(&mut *conn)
+                    .await?;
             sqlx::query(
                 "INSERT INTO alert_groups (id, number, route_id, group_key, group_key_hash, title, status) \
                  VALUES ($1, $2, $3, $4, $5, $6, 'firing')",
@@ -429,25 +472,31 @@ async fn route_alert(
 struct GroupState {
     status: String,
     severity: String,
+    firing_count: i32,
 }
 
 /// Tính lại số alert firing và mức độ; hết alert firing thì hệ thống resolve nhóm.
 async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<()> {
-    let Some(group): Option<GroupState> =
-        sqlx::query_as("SELECT status, severity FROM alert_groups WHERE id = $1 FOR UPDATE")
-            .bind(group_id)
-            .fetch_optional(&mut *conn)
-            .await?
+    let Some(group): Option<GroupState> = sqlx::query_as(
+        "SELECT status, severity, firing_count FROM alert_groups WHERE id = $1 FOR UPDATE",
+    )
+    .bind(group_id)
+    .fetch_optional(&mut *conn)
+    .await?
     else {
         return Ok(());
     };
-    let severities: Vec<Option<String>> =
-        sqlx::query_scalar("SELECT severity FROM alerts WHERE alert_group_id = $1 AND status = 'firing'")
-            .bind(group_id)
-            .fetch_all(&mut *conn)
-            .await?;
+    let severities: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT severity FROM alerts WHERE alert_group_id = $1 AND status = 'firing'",
+    )
+    .bind(group_id)
+    .fetch_all(&mut *conn)
+    .await?;
 
     if severities.is_empty() {
+        if group.firing_count != 0 {
+            messenger::mark_dirty(conn, group_id, None).await?;
+        }
         sqlx::query("UPDATE alert_groups SET firing_count = 0, updated_at = now() WHERE id = $1")
             .bind(group_id)
             .execute(&mut *conn)
@@ -461,7 +510,15 @@ async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<
             .bind(group_id)
             .execute(&mut *conn)
             .await?;
-            timeline(conn, group_id, "resolved", true, None, json!({ "by": "system" })).await?;
+            timeline(
+                conn,
+                group_id,
+                "resolved",
+                true,
+                None,
+                json!({ "by": "system" }),
+            )
+            .await?;
         }
         return Ok(());
     }
@@ -477,9 +534,21 @@ async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<
         .bind(level)
         .execute(&mut *conn)
         .await?;
+    // Số alert / mức độ đổi mà không kèm sự kiện timeline: tin gốc vẫn cần sửa.
+    if group.firing_count != severities.len() as i32 || group.severity != level {
+        messenger::mark_dirty(conn, group_id, None).await?;
+    }
     if group.status != "resolved" && severity_rank(level) > severity_rank(&group.severity) {
         let loud = level == "critical";
-        timeline(conn, group_id, "severity_raised", loud, None, json!({ "from": group.severity, "to": level })).await?;
+        timeline(
+            conn,
+            group_id,
+            "severity_raised",
+            loud,
+            None,
+            json!({ "from": group.severity, "to": level }),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -525,7 +594,8 @@ pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
         let mut touched = BTreeSet::new();
         for a in leftovers {
             // Mất nhóm (số None): coi như alert mới, cho phép Reopen.
-            let gid = route_alert(&mut tx, &routes, a.id, &a.labels.0, &a.alertname, a.number).await?;
+            let gid =
+                route_alert(&mut tx, &routes, a.id, &a.labels.0, &a.alertname, a.number).await?;
             touched.insert(gid);
         }
         for gid in touched {
@@ -579,7 +649,12 @@ fn bad(message: &str) -> AppError {
     AppError::BadRequest(message.to_owned())
 }
 
-pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Command) -> AppResult<()> {
+pub async fn execute(
+    pool: &PgPool,
+    group_id: Uuid,
+    actor: Uuid,
+    command: Command,
+) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     lock(&mut tx).await?;
     let g: CommandTarget = sqlx::query_as(
@@ -592,7 +667,13 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
     let open = g.status != "resolved";
 
     // (trạng thái mới, owner mới, snoozed_until, loại sự kiện, chi tiết)
-    let (status, owner, until, kind, detail): (&str, Option<Uuid>, Option<DateTime<Utc>>, &str, Value) = match command {
+    let (status, owner, until, kind, detail): (
+        &str,
+        Option<Uuid>,
+        Option<DateTime<Utc>>,
+        &str,
+        Value,
+    ) = match command {
         Command::Ack => {
             if !open {
                 return Err(bad("Nhóm đã resolve."));
@@ -601,8 +682,18 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
                 return Ok(());
             }
             let takeover = g.status == "acknowledged" && g.owner_id.is_some();
-            let kind = if takeover { "taken_over" } else { "acknowledged" };
-            ("acknowledged", Some(actor), None, kind, json!({ "previousOwner": g.owner_id }))
+            let kind = if takeover {
+                "taken_over"
+            } else {
+                "acknowledged"
+            };
+            (
+                "acknowledged",
+                Some(actor),
+                None,
+                kind,
+                json!({ "previousOwner": g.owner_id }),
+            )
         }
         Command::Unack => {
             if g.status != "acknowledged" {
@@ -617,7 +708,13 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
             if until.is_some_and(|t| t <= Utc::now()) {
                 return Err(bad("Thời điểm hết snooze phải ở tương lai."));
             }
-            ("snoozed", g.owner_id, until, "snoozed", json!({ "until": until }))
+            (
+                "snoozed",
+                g.owner_id,
+                until,
+                "snoozed",
+                json!({ "until": until }),
+            )
         }
         Command::Unsnooze => {
             if g.status != "snoozed" {
@@ -629,17 +726,24 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
             if !open {
                 return Err(bad("Nhóm đã resolve."));
             }
-            ("resolved", g.owner_id, None, "resolved", json!({ "by": "user" }))
+            (
+                "resolved",
+                g.owner_id,
+                None,
+                "resolved",
+                json!({ "by": "user" }),
+            )
         }
         Command::Unresolve => {
             if open || g.resolved_by.as_deref() != Some("user") {
                 return Err(bad("Chỉ mở lại được nhóm do người dùng resolve."));
             }
-            let firing: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM alerts WHERE alert_group_id = $1 AND status = 'firing'")
-                    .bind(group_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let firing: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM alerts WHERE alert_group_id = $1 AND status = 'firing'",
+            )
+            .bind(group_id)
+            .fetch_one(&mut *tx)
+            .await?;
             if firing == 0 {
                 return Err(bad("Không còn cảnh báo nào firing trong nhóm."));
             }
@@ -651,7 +755,9 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
             .fetch_optional(&mut *tx)
             .await?;
             if let Some(n) = newer {
-                return Err(AppError::Conflict(format!("Đã có nhóm #{n} đang mở cho cùng khoá.")));
+                return Err(AppError::Conflict(format!(
+                    "Đã có nhóm #{n} đang mở cho cùng khoá."
+                )));
             }
             ("firing", None, None, "unresolved", json!({}))
         }
@@ -660,7 +766,15 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
             if text.is_empty() || text.chars().count() > 2000 {
                 return Err(bad("Ghi chú phải có nội dung và không quá 2000 ký tự."));
             }
-            timeline(&mut tx, group_id, "note", false, Some(actor), json!({ "text": text })).await?;
+            timeline(
+                &mut tx,
+                group_id,
+                "note",
+                false,
+                Some(actor),
+                json!({ "text": text }),
+            )
+            .await?;
             sqlx::query("UPDATE alert_groups SET updated_at = now() WHERE id = $1")
                 .bind(group_id)
                 .execute(&mut *tx)

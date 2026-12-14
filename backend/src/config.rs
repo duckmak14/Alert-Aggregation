@@ -10,7 +10,8 @@ struct Settings {
 
 impl Settings {
     fn load(root: &Path) -> Result<Self> {
-        let mut raw = read(&root.join("appsettings.json"))?.unwrap_or_else(|| Value::Object(Default::default()));
+        let mut raw = read(&root.join("appsettings.json"))?
+            .unwrap_or_else(|| Value::Object(Default::default()));
         if let Ok(env) = std::env::var("APP_ENVIRONMENT") {
             if let Some(over) = read(&root.join(format!("appsettings.{env}.json")))? {
                 merge(&mut raw, over);
@@ -39,8 +40,10 @@ fn read(path: &Path) -> Result<Option<Value>> {
     if !path.exists() {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let value = serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let value =
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
     Ok(Some(value))
 }
 
@@ -107,12 +110,21 @@ impl Config {
         }
 
         Ok(Self {
-            address: s.get("Server:Address").unwrap_or_else(|| "0.0.0.0:5000".to_owned()),
-            database_url: s.get("ConnectionStrings:Postgres").context("thiếu ConnectionStrings:Postgres")?,
-            run_migrations: s.get("Database:RunMigrations").map(|v| v != "false").unwrap_or(true),
+            address: s
+                .get("Server:Address")
+                .unwrap_or_else(|| "0.0.0.0:5000".to_owned()),
+            database_url: s
+                .get("ConnectionStrings:Postgres")
+                .context("thiếu ConnectionStrings:Postgres")?,
+            run_migrations: s
+                .get("Database:RunMigrations")
+                .map(|v| v != "false")
+                .unwrap_or(true),
             jwt: JwtConfig {
                 secret,
-                issuer: s.get("Jwt:Issuer").unwrap_or_else(|| "alert-aggregation".to_owned()),
+                issuer: s
+                    .get("Jwt:Issuer")
+                    .unwrap_or_else(|| "alert-aggregation".to_owned()),
                 expiration_minutes: s
                     .get("Jwt:ExpirationMinutes")
                     .and_then(|v| v.parse().ok())
