@@ -83,7 +83,10 @@ fn validate_kind(kind: Option<&str>) -> AppResult<String> {
     if KINDS.contains(&kind.as_str()) {
         Ok(kind)
     } else {
-        Err(AppError::BadRequest(format!("kind phải là một trong: {}", KINDS.join(", "))))
+        Err(AppError::BadRequest(format!(
+            "kind phải là một trong: {}",
+            KINDS.join(", ")
+        )))
     }
 }
 

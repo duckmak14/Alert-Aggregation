@@ -113,8 +113,7 @@ impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let token = bearer(&parts.headers)
-            .ok_or_else(|| AppError::Unauthorized("Chưa đăng nhập.".to_owned()))?;
+        let token = bearer(&parts.headers).ok_or_else(|| AppError::Unauthorized("Chưa đăng nhập.".to_owned()))?;
         let claims = state.jwt.decode(token)?;
         Ok(Self {
             id: claims.sub,

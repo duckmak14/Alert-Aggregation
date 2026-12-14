@@ -73,7 +73,13 @@ const STATUSES: [&str; 4] = ["firing", "acknowledged", "snoozed", "resolved"];
 
 fn push_filters(qb: &mut QueryBuilder<Postgres>, q: &ListQuery) -> AppResult<()> {
     qb.push(" WHERE TRUE");
-    match q.status.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("open") {
+    match q
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("open")
+    {
         "all" => {}
         "open" => {
             qb.push(" AND g.status <> 'resolved'");
@@ -308,7 +314,11 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(GroupDetails { group, alerts, timeline })
+    Ok(GroupDetails {
+        group,
+        alerts,
+        timeline,
+    })
 }
 
 pub async fn details(

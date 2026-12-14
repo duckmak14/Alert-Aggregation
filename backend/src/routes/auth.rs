@@ -53,10 +53,7 @@ pub struct LoginResponse {
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_USER: &str = "SELECT id, email, display_name, password_hash, roles FROM users";
 
-pub async fn login(
-    State(state): State<AppState>,
-    Json(body): Json<LoginRequest>,
-) -> AppResult<Json<LoginResponse>> {
+pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) -> AppResult<Json<LoginResponse>> {
     let invalid = || AppError::Unauthorized("Email hoặc mật khẩu không đúng.".to_owned());
 
     let user: UserRecord = sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE email = $1")))
@@ -74,9 +71,7 @@ pub async fn login(
         return Err(invalid());
     }
 
-    let access_token = state
-        .jwt
-        .issue(user.id, &user.email, &user.display_name, &user.roles)?;
+    let access_token = state.jwt.issue(user.id, &user.email, &user.display_name, &user.roles)?;
     Ok(Json(LoginResponse {
         access_token,
         user: user.into(),
