@@ -277,6 +277,19 @@ pub struct GroupDetails {
     group: GroupDto,
     alerts: Vec<AlertDto>,
     timeline: Vec<TimelineDto>,
+    messages: Vec<MessageDto>,
+}
+
+/// Trạng thái tin Telegram của nhóm: `sent` | `pending` | `failed` (đang thử lại) | `blocked` (chờ Admin sửa).
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDto {
+    destination_id: Option<Uuid>,
+    destination_name: Option<String>,
+    state: String,
+    last_error: Option<String>,
+    sent_at: Option<DateTime<Utc>>,
+    next_attempt_at: DateTime<Utc>,
 }
 
 async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
@@ -307,7 +320,21 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(GroupDetails { group, alerts, timeline })
+    let messages: Vec<MessageDto> = sqlx::query_as(
+        "SELECT m.destination_id, d.name AS destination_name, \
+           CASE WHEN m.blocked THEN 'blocked' \
+                WHEN m.dirty AND m.last_error IS NOT NULL THEN 'failed' \
+                WHEN m.dirty OR m.message_id IS NULL THEN 'pending' \
+                ELSE 'sent' END AS state, \
+           m.last_error, m.sent_at, m.next_attempt_at \
+         FROM group_messages m LEFT JOIN destinations d ON d.id = m.destination_id \
+         WHERE m.alert_group_id = $1 ORDER BY m.id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(GroupDetails { group, alerts, timeline, messages })
 }
 
 pub async fn details(

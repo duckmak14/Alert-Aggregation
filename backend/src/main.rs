@@ -72,7 +72,6 @@ async fn main() -> anyhow::Result<()> {
         pool,
         jwt: Arc::new(auth::Jwt::new(&config.jwt)),
         telegram,
-        public_url: config.public_url.clone(),
     };
 
     let listener = tokio::net::TcpListener::bind(&config.address)

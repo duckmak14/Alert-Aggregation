@@ -3,8 +3,10 @@
 use crate::alertmanager::{severity_level, Labels};
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
-use crate::groups::load_routes;
+use crate::groups::{self, load_routes};
 use crate::matchers::{self, valid_label_name};
+use crate::messenger;
+use crate::routes::destinations::double_option;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -29,10 +31,11 @@ pub struct RouteDto {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     open_groups: i64,
+    destination_id: Option<Uuid>,
 }
 
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
-     r.is_default, r.enabled, r.created_at, r.updated_at, \
+     r.is_default, r.enabled, r.created_at, r.updated_at, r.destination_id, \
      (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
@@ -60,6 +63,24 @@ pub struct RouteInput {
     group_by: Option<Vec<String>>,
     reopen_window_minutes: Option<i32>,
     enabled: Option<bool>,
+    /// Không gửi = giữ nguyên; `null` = thôi gửi Telegram.
+    #[serde(default, deserialize_with = "double_option")]
+    destination_id: Option<Option<Uuid>>,
+}
+
+async fn check_destination(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM destinations WHERE id = $1)")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+    if exists {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest("Không tìm thấy Destination.".to_owned()))
+    }
 }
 
 /// Chuẩn hoá matcher (dạng `name="value"`) và Group key; báo lỗi dễ hiểu.
@@ -102,10 +123,12 @@ pub async fn create(
     if matchers.is_empty() {
         return Err(AppError::BadRequest("Route cần ít nhất một matcher (Route mặc định đã bắt mọi alert).".to_owned()));
     }
+    let destination_id = body.destination_id.flatten();
+    check_destination(&state, destination_id).await?;
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, destination_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(&name)
@@ -114,6 +137,7 @@ pub async fn create(
     .bind(&group_by)
     .bind(validate_window(body.reopen_window_minutes.unwrap_or(60))?)
     .bind(body.enabled.unwrap_or(true))
+    .bind(destination_id)
     .execute(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(fetch_one(&state, id).await?)))
@@ -141,10 +165,19 @@ pub async fn update(
     if !current.is_default && matchers.is_empty() {
         return Err(AppError::BadRequest("Route cần ít nhất một matcher.".to_owned()));
     }
+    let destination_id = body.destination_id.unwrap_or(current.destination_id);
+    check_destination(&state, destination_id).await?;
+    let destination_changed = destination_id != current.destination_id;
+
+    // Gán Destination tạo tin cho các nhóm đang mở: chạy dưới groups::lock như mọi đường ghi liên quan Alert Group.
+    let mut tx = state.pool.begin().await?;
+    if destination_changed {
+        groups::lock(&mut tx).await?;
+    }
     // Đổi Group key không gộp / tách các nhóm đang mở: chỉ áp dụng cho alert mới.
     sqlx::query(
         "UPDATE routes SET name = $2, position = $3, matchers = $4, group_by = $5, reopen_window_minutes = $6, \
-           enabled = $7, updated_at = now() WHERE id = $1",
+           enabled = $7, destination_id = $8, updated_at = now() WHERE id = $1",
     )
     .bind(id)
     .bind(&name)
@@ -153,8 +186,15 @@ pub async fn update(
     .bind(&group_by)
     .bind(validate_window(body.reopen_window_minutes.unwrap_or(current.reopen_window_minutes))?)
     .bind(current.is_default || body.enabled.unwrap_or(current.enabled))
-    .execute(&state.pool)
+    .bind(destination_id)
+    .execute(&mut *tx)
     .await?;
+    if destination_changed && destination_id.is_some() {
+        // Tin đã có của nhóm cũ vẫn ở nơi cũ; chỉ nhóm đang mở chưa có tin được gửi bù tin gốc.
+        let attached = messenger::attach_open_groups(&mut tx, id).await?;
+        tracing::info!(route = %id, attached, "gán Destination cho Route");
+    }
+    tx.commit().await?;
     Ok(Json(fetch_one(&state, id).await?))
 }
 
