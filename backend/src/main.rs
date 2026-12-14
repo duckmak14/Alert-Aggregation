@@ -25,6 +25,12 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // sqlx kéo rustls với `ring`, reqwest kéo `aws-lc-rs`: chọn rõ một provider, nếu không rustls sẽ panic
+    // khi dựng TLS vì không biết dùng cái nào.
+    if rustls::crypto::aws_lc_rs::default_provider().install_default().is_err() {
+        tracing::warn!("rustls CryptoProvider đã được cài từ trước");
+    }
+
     // Thư mục chứa appsettings.json (mặc định thư mục hiện tại).
     let content_root = std::env::var_os("CONTENT_ROOT")
         .map(PathBuf::from)
