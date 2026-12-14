@@ -1,5 +1,5 @@
 import { useTheme } from '@mui/material/styles';
-import { Variant } from '@mui/material/styles/createTypography';
+import { TypographyVariant as Variant } from '@mui/material/styles';
 
 import { useWidth } from 'src/hooks/use-responsive';
 
