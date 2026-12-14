@@ -63,6 +63,13 @@ pub struct JwtConfig {
     pub expiration_minutes: i64,
 }
 
+/// Gửi Alert Group sang Telegram (L1 giai đoạn 2). Bot token chỉ đọc từ cấu hình, không log, không trả qua API.
+pub struct TelegramConfig {
+    pub enabled: bool,
+    pub bot_token: Option<String>,
+    pub api_base: String,
+}
+
 pub struct Config {
     pub address: String,
     pub database_url: String,
@@ -71,6 +78,9 @@ pub struct Config {
     /// Tạo tài khoản Admin đầu tiên khi bảng users còn trống.
     pub admin_email: Option<String>,
     pub admin_password: Option<String>,
+    pub telegram: TelegramConfig,
+    /// Địa chỉ web UI người dùng mở được (dựng link trong tin Telegram). Rỗng = không có link.
+    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -80,6 +90,20 @@ impl Config {
         let secret = s.get("Jwt:Secret").context("thiếu Jwt:Secret")?;
         if secret.len() < 32 || secret.starts_with("SET-ME") {
             bail!("Jwt:Secret phải dài tối thiểu 32 ký tự (đặt qua biến môi trường Jwt__Secret)");
+        }
+
+        let telegram = TelegramConfig {
+            enabled: s.get("Telegram:Enabled").is_some_and(|v| v == "true"),
+            bot_token: s.get("Telegram:BotToken").filter(|v| !v.is_empty()),
+            api_base: s
+                .get("Telegram:ApiBase")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "https://api.telegram.org".to_owned())
+                .trim_end_matches('/')
+                .to_owned(),
+        };
+        if telegram.enabled && telegram.bot_token.is_none() {
+            bail!("Telegram:Enabled=true nhưng thiếu Telegram:BotToken (đặt qua biến môi trường Telegram__BotToken)");
         }
 
         Ok(Self {
@@ -98,6 +122,11 @@ impl Config {
             },
             admin_email: s.get("Admin:Email").filter(|v| !v.is_empty()),
             admin_password: s.get("Admin:Password").filter(|v| !v.is_empty()),
+            telegram,
+            public_url: s
+                .get("App:PublicUrl")
+                .map(|v| v.trim_end_matches('/').to_owned())
+                .filter(|v| !v.is_empty()),
         })
     }
 }

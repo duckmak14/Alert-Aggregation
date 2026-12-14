@@ -3,6 +3,7 @@
 use crate::alertmanager::{is_heartbeat, severity_level, severity_rank, Incoming, Labels, WebhookPayload};
 use crate::error::{AppError, AppResult};
 use crate::matchers::{self, Route};
+use crate::messenger;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -34,17 +35,19 @@ async fn timeline(
     actor: Option<Uuid>,
     detail: Value,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO timeline_entries (alert_group_id, kind, loud, actor_id, detail) VALUES ($1, $2, $3, $4, $5)",
+    let entry_id: i64 = sqlx::query_scalar(
+        "INSERT INTO timeline_entries (alert_group_id, kind, loud, actor_id, detail) VALUES ($1, $2, $3, $4, $5) \
+         RETURNING id",
     )
     .bind(group_id)
     .bind(kind)
     .bind(loud)
     .bind(actor)
     .bind(DbJson(detail))
-    .execute(conn)
+    .fetch_one(&mut *conn)
     .await?;
-    Ok(())
+    // Mọi sự kiện đều có thể đổi nội dung tin gốc trên Telegram.
+    messenger::mark_dirty(conn, group_id, Some(entry_id)).await
 }
 
 #[derive(FromRow)]
@@ -451,12 +454,13 @@ async fn route_alert(
 struct GroupState {
     status: String,
     severity: String,
+    firing_count: i32,
 }
 
 /// Tính lại số alert firing và mức độ; hết alert firing thì hệ thống resolve nhóm.
 async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<()> {
     let Some(group): Option<GroupState> =
-        sqlx::query_as("SELECT status, severity FROM alert_groups WHERE id = $1 FOR UPDATE")
+        sqlx::query_as("SELECT status, severity, firing_count FROM alert_groups WHERE id = $1 FOR UPDATE")
             .bind(group_id)
             .fetch_optional(&mut *conn)
             .await?
@@ -470,6 +474,9 @@ async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<
             .await?;
 
     if severities.is_empty() {
+        if group.firing_count != 0 {
+            messenger::mark_dirty(conn, group_id, None).await?;
+        }
         sqlx::query("UPDATE alert_groups SET firing_count = 0, updated_at = now() WHERE id = $1")
             .bind(group_id)
             .execute(&mut *conn)
@@ -499,6 +506,10 @@ async fn refresh_group(conn: &mut PgConnection, group_id: Uuid) -> sqlx::Result<
         .bind(level)
         .execute(&mut *conn)
         .await?;
+    // Số alert / mức độ đổi mà không kèm sự kiện timeline: tin gốc vẫn cần sửa.
+    if group.firing_count != severities.len() as i32 || group.severity != level {
+        messenger::mark_dirty(conn, group_id, None).await?;
+    }
     if group.status != "resolved" && severity_rank(level) > severity_rank(&group.severity) {
         let loud = level == "critical";
         timeline(

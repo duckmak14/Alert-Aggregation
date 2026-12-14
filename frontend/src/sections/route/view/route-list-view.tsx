@@ -9,6 +9,7 @@ import Stack from '@mui/material/Stack';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import Switch from '@mui/material/Switch';
+import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Container from '@mui/material/Container';
 import IconButton from '@mui/material/IconButton';
@@ -24,7 +25,15 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import { paths } from 'src/routes/paths';
 
 import { useAuthContext } from 'src/auth/hooks';
-import { saveRoute, testRoute, useRoutes, deleteRoute, errorMessage, parseLabelLines } from 'src/api/alerting';
+import {
+  saveRoute,
+  testRoute,
+  useRoutes,
+  deleteRoute,
+  errorMessage,
+  parseLabelLines,
+  useDestinations,
+} from 'src/api/alerting';
 
 import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
@@ -44,6 +53,8 @@ type FormState = {
   groupBy: string;
   reopenWindowMinutes: string;
   enabled: boolean;
+  /** '' = không gửi Telegram. */
+  destinationId: string;
 };
 
 const EMPTY: FormState = {
@@ -53,6 +64,7 @@ const EMPTY: FormState = {
   groupBy: 'alertname',
   reopenWindowMinutes: '60',
   enabled: true,
+  destinationId: '',
 };
 
 const chips = (values: string[], empty: string) =>
@@ -74,6 +86,8 @@ export function RouteListView() {
   const isAdmin = !!user?.roles?.includes('Admin');
   const { enqueueSnackbar } = useSnackbar();
   const { routes, isLoading, mutate } = useRoutes();
+  const { destinations } = useDestinations();
+  const destinationName = (id: string | null) => destinations.find((d) => d.id === id)?.name ?? null;
 
   const [editing, setEditing] = useState<Route | 'new' | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
@@ -92,6 +106,7 @@ export function RouteListView() {
             groupBy: row.groupBy.join(', '),
             reopenWindowMinutes: String(row.reopenWindowMinutes),
             enabled: row.enabled,
+            destinationId: row.destinationId ?? '',
           }
     );
   };
@@ -107,6 +122,7 @@ export function RouteListView() {
         groupBy: form.groupBy.split(',').map((l) => l.trim()).filter(Boolean),
         reopenWindowMinutes: Number(form.reopenWindowMinutes) || 0,
         enabled: form.enabled,
+        destinationId: form.destinationId || null,
       });
       setEditing(null);
       mutate();
@@ -151,6 +167,12 @@ export function RouteListView() {
     },
     { field: 'reopenWindowMinutes', headerName: 'Reopen (phút)', width: 120, type: 'number' },
     { field: 'openGroups', headerName: 'Nhóm mở', width: 100, type: 'number' },
+    {
+      field: 'destinationId',
+      headerName: 'Telegram',
+      width: 160,
+      renderCell: ({ row }) => destinationName(row.destinationId) ?? '—',
+    },
     {
       field: 'actions',
       headerName: '',
@@ -255,6 +277,21 @@ export function RouteListView() {
               onChange={(e) => setForm({ ...form, reopenWindowMinutes: e.target.value })}
               helperText="Alert cùng khoá firing lại trong khoảng này sau khi hệ thống resolve → mở lại nhóm cũ"
             />
+            <TextField
+              select
+              label="Gửi Telegram tới"
+              value={form.destinationId}
+              onChange={(e) => setForm({ ...form, destinationId: e.target.value })}
+              helperText="Gán Destination thì các nhóm đang mở của Route cũng được gửi tin gốc. Đổi Destination chỉ áp dụng cho nhóm mới."
+            >
+              <MenuItem value="">Không gửi</MenuItem>
+              {destinations.map((d) => (
+                <MenuItem key={d.id} value={d.id}>
+                  {d.name}
+                  {!d.enabled && ' (tắt)'}
+                </MenuItem>
+              ))}
+            </TextField>
             {!isDefault && (
               <FormControlLabel
                 control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}

@@ -1,5 +1,6 @@
 mod alert_groups;
 mod auth;
+pub mod destinations;
 mod integrations;
 mod routing;
 mod snapshots;
@@ -35,7 +36,13 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/routes/{id}", patch(routing::update).delete(routing::remove))
         .route("/snapshots", get(snapshots::list))
         .route("/snapshots/{id}", get(snapshots::details))
-        .route("/snapshots/{id}/replay", post(snapshots::replay));
+        .route("/snapshots/{id}/replay", post(snapshots::replay))
+        .route("/destinations", get(destinations::list).post(destinations::create))
+        .route(
+            "/destinations/{id}",
+            patch(destinations::update).delete(destinations::remove),
+        )
+        .route("/destinations/{id}/test", post(destinations::test));
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))

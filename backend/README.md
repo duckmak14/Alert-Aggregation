@@ -27,16 +27,31 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/webhook/alertmanager` | Bearer **token của Integration**, payload webhook chuẩn (v4). Lưu snapshot rồi trả **202**; worker xử lý sau |
 | GET | `/api/alert-groups` | lọc `status` (`open` mặc định, `all`, hoặc danh sách), `severity`, `routeId`, `integrationId`, `q`, `page`, `pageSize` |
 | GET | `/api/alert-groups/summary` | số nhóm theo trạng thái, heartbeat từng Integration, top alertname |
-| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline |
+| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline + `messages` (trạng thái tin Telegram) |
 | POST | `/api/alert-groups/{id}/{ack,unack,snooze,unsnooze,resolve,unresolve,notes}` | snooze: `{ minutes }` hoặc `{ until }`; notes: `{ text }` |
 | GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất |
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
-| GET / POST | `/api/routes` | Admin để tạo |
-| PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được |
+| GET / POST | `/api/routes` | Admin để tạo; trường `destinationId` (có thể `null`) |
+| PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được. Gán `destinationId` → gửi bù tin gốc cho nhóm đang mở |
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
 | POST | `/api/snapshots/{id}/replay` | Admin, xử lý lại |
+| GET / POST | `/api/destinations` | GET khi đăng nhập; POST (Admin) `{ name, chatId, messageThreadId?, enabled? }` |
+| PATCH / DELETE | `/api/destinations/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
+| POST | `/api/destinations/{id}/test` | Admin, gửi tin thử ngay (cần `Telegram__BotToken`), thành công thì mở lại tin bị chặn |
+
+## Telegram (L1 giai đoạn 2 "Shadow")
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `Telegram__Enabled` | `false` | Công tắc tắt khẩn cấp: `false` thì không gửi gì, bật lại gửi theo trạng thái hiện tại |
+| `Telegram__BotToken` | rỗng | Chỉ đặt qua env / Secret. Bắt buộc khi `Enabled=true` |
+| `Telegram__ApiBase` | `https://api.telegram.org` | |
+| `App__PublicUrl` | rỗng | Địa chỉ web UI để dựng link "Xem chi tiết" trong tin |
+
+Proxy ra ngoài: đặt `HTTPS_PROXY` / `NO_PROXY`. Tạo bot bằng BotFather, thêm bot vào group, tạo Destination với
+`chat_id` của group (dạng `-100…`), bấm **Gửi tin thử**, rồi gán Destination cho Route. Thiết kế: [design/L1.md](../design/L1.md).
 
 ## Cấu hình Alertmanager
 
