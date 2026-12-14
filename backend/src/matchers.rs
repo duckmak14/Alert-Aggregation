@@ -86,7 +86,11 @@ impl fmt::Display for Matcher {
 }
 
 pub fn parse_all(matchers: &[String]) -> Result<Vec<Matcher>, String> {
-    matchers.iter().filter(|m| !m.trim().is_empty()).map(|m| Matcher::parse(m)).collect()
+    matchers
+        .iter()
+        .filter(|m| !m.trim().is_empty())
+        .map(|m| Matcher::parse(m))
+        .collect()
 }
 
 pub fn valid_label_name(name: &str) -> bool {
@@ -202,12 +206,25 @@ mod tests {
             route("db", &[r#"team="db""#], &["cluster", "namespace"]),
             route("default", &[], &["alertname"]),
         ];
-        let a = labels(&[("alertname", "PgDown"), ("team", "db"), ("cluster", "prod"), ("namespace", "pg")]);
-        let b = labels(&[("alertname", "PgLag"), ("team", "db"), ("cluster", "prod"), ("namespace", "pg")]);
+        let a = labels(&[
+            ("alertname", "PgDown"),
+            ("team", "db"),
+            ("cluster", "prod"),
+            ("namespace", "pg"),
+        ]);
+        let b = labels(&[
+            ("alertname", "PgLag"),
+            ("team", "db"),
+            ("cluster", "prod"),
+            ("namespace", "pg"),
+        ]);
         let r = select(&routes, &a).unwrap();
         assert_eq!(r.name, "db");
         let (ka, kb) = (r.group_key(&a), r.group_key(&b));
-        assert_eq!(ka.hash, kb.hash, "khác alertname vẫn cùng nhóm vì Group key là cluster + namespace");
+        assert_eq!(
+            ka.hash, kb.hash,
+            "khác alertname vẫn cùng nhóm vì Group key là cluster + namespace"
+        );
         assert_eq!(r.title(&ka, "PgDown"), "prod · pg");
 
         let c = labels(&[("alertname", "NodeDown")]);

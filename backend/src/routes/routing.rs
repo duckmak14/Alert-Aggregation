@@ -12,7 +12,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::FromRow;
+use sqlx::{AssertSqlSafe, FromRow};
 use uuid::Uuid;
 
 #[derive(Serialize, FromRow)]
@@ -31,13 +31,14 @@ pub struct RouteDto {
     open_groups: i64,
 }
 
+// Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
      r.is_default, r.enabled, r.created_at, r.updated_at, \
      (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
 async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<RouteDto> {
-    sqlx::query_as(&format!("{SELECT_ROUTE} WHERE r.id = $1"))
+    sqlx::query_as(AssertSqlSafe(format!("{SELECT_ROUTE} WHERE r.id = $1")))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -45,9 +46,11 @@ async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<RouteDto> {
 }
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<RouteDto>>> {
-    let items = sqlx::query_as(&format!("{SELECT_ROUTE} ORDER BY r.is_default, r.position, r.name"))
-        .fetch_all(&state.pool)
-        .await?;
+    let items = sqlx::query_as(AssertSqlSafe(format!(
+        "{SELECT_ROUTE} ORDER BY r.is_default, r.position, r.name"
+    )))
+    .fetch_all(&state.pool)
+    .await?;
     Ok(Json(items))
 }
 
@@ -66,9 +69,15 @@ pub struct RouteInput {
 fn normalize(matchers: Vec<String>, group_by: Vec<String>) -> AppResult<(Vec<String>, Vec<String>)> {
     let parsed = matchers::parse_all(&matchers).map_err(AppError::BadRequest)?;
     let mut labels: Vec<String> = Vec::new();
-    for label in group_by.into_iter().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()) {
+    for label in group_by
+        .into_iter()
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+    {
         if !valid_label_name(&label) {
-            return Err(AppError::BadRequest(format!("Group key: tên label không hợp lệ `{label}`.")));
+            return Err(AppError::BadRequest(format!(
+                "Group key: tên label không hợp lệ `{label}`."
+            )));
         }
         if !labels.contains(&label) {
             labels.push(label);
@@ -100,7 +109,9 @@ pub async fn create(
         body.group_by.unwrap_or_else(|| vec!["alertname".to_owned()]),
     )?;
     if matchers.is_empty() {
-        return Err(AppError::BadRequest("Route cần ít nhất một matcher (Route mặc định đã bắt mọi alert).".to_owned()));
+        return Err(AppError::BadRequest(
+            "Route cần ít nhất một matcher (Route mặc định đã bắt mọi alert).".to_owned(),
+        ));
     }
     let id = Uuid::new_v4();
     sqlx::query(
@@ -151,7 +162,9 @@ pub async fn update(
     .bind(body.position.unwrap_or(current.position))
     .bind(&matchers)
     .bind(&group_by)
-    .bind(validate_window(body.reopen_window_minutes.unwrap_or(current.reopen_window_minutes))?)
+    .bind(validate_window(
+        body.reopen_window_minutes.unwrap_or(current.reopen_window_minutes),
+    )?)
     .bind(current.is_default || body.enabled.unwrap_or(current.enabled))
     .execute(&state.pool)
     .await?;
@@ -165,7 +178,9 @@ pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): 
         .execute(&state.pool)
         .await?;
     if result.rows_affected() == 0 {
-        return Err(AppError::BadRequest("Không tìm thấy Route, hoặc đó là Route mặc định.".to_owned()));
+        return Err(AppError::BadRequest(
+            "Không tìm thấy Route, hoặc đó là Route mặc định.".to_owned(),
+        ));
     }
     Ok(StatusCode::NO_CONTENT)
 }

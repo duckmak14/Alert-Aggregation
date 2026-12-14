@@ -41,10 +41,10 @@ impl From<sqlx::Error> for AppError {
         if matches!(error, sqlx::Error::RowNotFound) {
             return AppError::NotFound("Không tìm thấy.".to_owned());
         }
-        if let sqlx::Error::Database(db) = &error {
-            if db.is_unique_violation() {
-                return AppError::Conflict("Dữ liệu đã tồn tại.".to_owned());
-            }
+        if let sqlx::Error::Database(db) = &error
+            && db.is_unique_violation()
+        {
+            return AppError::Conflict("Dữ liệu đã tồn tại.".to_owned());
         }
         AppError::Internal(error.into())
     }

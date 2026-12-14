@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Postgres, QueryBuilder};
+use sqlx::{AssertSqlSafe, FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -39,10 +39,11 @@ pub struct Page<T> {
     total: i64,
 }
 
+// Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_SNAPSHOT: &str = "SELECT s.id, s.integration_id, i.name AS integration_name, s.received_at, s.group_key, \
      s.alert_count, s.status, s.error, s.processed_at FROM snapshots s JOIN integrations i ON i.id = s.integration_id";
 
-fn push_filters(qb: &mut QueryBuilder<'_, Postgres>, q: &ListQuery) {
+fn push_filters(qb: &mut QueryBuilder<Postgres>, q: &ListQuery) {
     qb.push(" WHERE TRUE");
     if let Some(id) = q.integration_id {
         qb.push(" AND s.integration_id = ").push_bind(id);
@@ -86,7 +87,7 @@ pub async fn details(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Json<SnapshotDetails>> {
-    let snapshot: SnapshotDto = sqlx::query_as(&format!("{SELECT_SNAPSHOT} WHERE s.id = $1"))
+    let snapshot: SnapshotDto = sqlx::query_as(AssertSqlSafe(format!("{SELECT_SNAPSHOT} WHERE s.id = $1")))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -99,19 +100,27 @@ pub async fn details(
 }
 
 /// Đưa snapshot về `pending` để worker xử lý lại (vd sau khi sửa lỗi). Xử lý lặp lại không đổi kết quả.
-pub async fn replay(user: CurrentUser, State(state): State<AppState>, Path(id): Path<i64>) -> AppResult<Json<SnapshotDto>> {
+pub async fn replay(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<SnapshotDto>> {
     user.require_admin()?;
     let mut tx = state.pool.begin().await?;
-    let result = sqlx::query("UPDATE snapshots SET status = 'pending', error = NULL, processed_at = NULL WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    let result =
+        sqlx::query("UPDATE snapshots SET status = 'pending', error = NULL, processed_at = NULL WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("Không tìm thấy snapshot.".to_owned()));
     }
-    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await?;
+    sqlx::query("SELECT pg_notify($1, '')")
+        .bind(CHANNEL)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
-    let snapshot = sqlx::query_as(&format!("{SELECT_SNAPSHOT} WHERE s.id = $1"))
+    let snapshot = sqlx::query_as(AssertSqlSafe(format!("{SELECT_SNAPSHOT} WHERE s.id = $1")))
         .bind(id)
         .fetch_one(&state.pool)
         .await?;
