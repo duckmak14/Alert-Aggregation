@@ -11,10 +11,10 @@ struct Settings {
 impl Settings {
     fn load(root: &Path) -> Result<Self> {
         let mut raw = read(&root.join("appsettings.json"))?.unwrap_or_else(|| Value::Object(Default::default()));
-        if let Ok(env) = std::env::var("APP_ENVIRONMENT") {
-            if let Some(over) = read(&root.join(format!("appsettings.{env}.json")))? {
-                merge(&mut raw, over);
-            }
+        if let Ok(env) = std::env::var("APP_ENVIRONMENT")
+            && let Some(over) = read(&root.join(format!("appsettings.{env}.json")))?
+        {
+            merge(&mut raw, over);
         }
         Ok(Self { raw })
     }

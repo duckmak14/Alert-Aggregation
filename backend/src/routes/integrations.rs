@@ -11,7 +11,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as DbJson;
-use sqlx::FromRow;
+use sqlx::{AssertSqlSafe, FromRow};
 use uuid::Uuid;
 
 const KINDS: [&str; 3] = ["openshift", "vm", "other"];
@@ -36,6 +36,7 @@ pub struct IntegrationDto {
 }
 
 /// Heartbeat "lost" khi không nhận Watchdog trong 5 phút.
+// Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_INTEGRATION: &str = "SELECT i.id, i.name, i.kind, i.cluster, i.environment, i.description, \
      i.static_labels, i.enabled, i.last_received_at, i.last_heartbeat_at, \
      CASE WHEN i.last_heartbeat_at IS NULL THEN 'unknown' \
@@ -45,7 +46,7 @@ const SELECT_INTEGRATION: &str = "SELECT i.id, i.name, i.kind, i.cluster, i.envi
      FROM integrations i";
 
 async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<IntegrationDto> {
-    sqlx::query_as(&format!("{SELECT_INTEGRATION} WHERE i.id = $1"))
+    sqlx::query_as(AssertSqlSafe(format!("{SELECT_INTEGRATION} WHERE i.id = $1")))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -53,7 +54,7 @@ async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<IntegrationDto> {
 }
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<IntegrationDto>>> {
-    let items = sqlx::query_as(&format!("{SELECT_INTEGRATION} ORDER BY i.name"))
+    let items = sqlx::query_as(AssertSqlSafe(format!("{SELECT_INTEGRATION} ORDER BY i.name")))
         .fetch_all(&state.pool)
         .await?;
     Ok(Json(items))

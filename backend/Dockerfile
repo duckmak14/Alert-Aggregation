@@ -1,5 +1,5 @@
 # --------- build ---------
-FROM rust:1-slim-bookworm AS builder
+FROM rust:1-slim-trixie AS builder
 WORKDIR /app
 
 # Cache dependency build: build một main rỗng trước, rồi mới chép mã thật.
@@ -11,7 +11,7 @@ COPY migrations ./migrations
 RUN touch src/main.rs && cargo build --release
 
 # --------- runtime ---------
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 

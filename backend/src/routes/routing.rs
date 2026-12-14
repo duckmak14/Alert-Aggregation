@@ -12,7 +12,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::FromRow;
+use sqlx::{AssertSqlSafe, FromRow};
 use uuid::Uuid;
 
 #[derive(Serialize, FromRow)]
@@ -31,13 +31,14 @@ pub struct RouteDto {
     open_groups: i64,
 }
 
+// Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
      r.is_default, r.enabled, r.created_at, r.updated_at, \
      (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
 async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<RouteDto> {
-    sqlx::query_as(&format!("{SELECT_ROUTE} WHERE r.id = $1"))
+    sqlx::query_as(AssertSqlSafe(format!("{SELECT_ROUTE} WHERE r.id = $1")))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -45,7 +46,7 @@ async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<RouteDto> {
 }
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<RouteDto>>> {
-    let items = sqlx::query_as(&format!("{SELECT_ROUTE} ORDER BY r.is_default, r.position, r.name"))
+    let items = sqlx::query_as(AssertSqlSafe(format!("{SELECT_ROUTE} ORDER BY r.is_default, r.position, r.name")))
         .fetch_all(&state.pool)
         .await?;
     Ok(Json(items))

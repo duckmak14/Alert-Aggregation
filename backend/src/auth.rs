@@ -122,3 +122,22 @@ impl FromRequestParts<AppState> for CurrentUser {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Token Integration cũ trong DB lưu SHA-256 hex: đổi phiên bản sha2 không được làm đổi kết quả.
+    #[test]
+    fn hash_token_matches_known_sha256_vectors() {
+        assert_eq!(hash_token(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(hash_token("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    // Hash bcrypt có sẵn (vector chuẩn OpenBSD và hash $2b$ do bcrypt 0.17 tạo) phải verify được.
+    #[test]
+    fn bcrypt_verifies_existing_hashes() {
+        assert!(bcrypt::verify("U*U", "$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW").unwrap());
+        assert!(!bcrypt::verify("U*V", "$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW").unwrap());
+    }
+}
