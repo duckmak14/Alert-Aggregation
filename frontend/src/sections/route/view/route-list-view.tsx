@@ -68,7 +68,14 @@ const EMPTY: FormState = {
 
 const chips = (values: string[], empty: string) =>
   values.length ? (
-    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ py: 1 }}>
+    <Stack
+      direction="row"
+      spacing={0.5}
+      useFlexGap
+      sx={{
+        flexWrap: "wrap",
+        py: 1
+      }}>
       {values.map((v) => (
         <Chip key={v} size="small" label={v} />
       ))}
@@ -144,7 +151,9 @@ export function RouteListView() {
       headerName: 'Route',
       width: 200,
       renderCell: ({ row }) => (
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} sx={{
+          alignItems: "center"
+        }}>
           <span>{row.name}</span>
           {row.isDefault && <Label color="info">mặc định</Label>}
           {!row.enabled && <Label>tắt</Label>}
@@ -260,7 +269,9 @@ export function RouteListView() {
                 value={form.matchers}
                 onChange={(e) => setForm({ ...form, matchers: e.target.value })}
                 helperText={'Mỗi dòng một matcher kiểu Alertmanager, tất cả phải khớp. Vd: severity="critical", namespace=~"openshift-.*"'}
-                InputProps={{ sx: { fontFamily: 'monospace' } }}
+                slotProps={{
+                  input: { sx: { fontFamily: 'monospace' } }
+                }}
               />
             )}
             <TextField
@@ -359,7 +370,9 @@ function RouteTester() {
     <Card>
       <CardHeader title="Thử định tuyến" subheader="Nhập label của một alert (key=value mỗi dòng)" />
       <Stack spacing={2} sx={{ p: 2.5 }}>
-        <TextField multiline minRows={4} value={labels} onChange={(e) => setLabels(e.target.value)} InputProps={{ sx: { fontFamily: 'monospace' } }} />
+        <TextField multiline minRows={4} value={labels} onChange={(e) => setLabels(e.target.value)} slotProps={{
+          input: { sx: { fontFamily: 'monospace' } }
+        }} />
         <Button variant="outlined" onClick={test} sx={{ alignSelf: 'flex-start' }}>
           Thử
         </Button>

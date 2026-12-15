@@ -28,8 +28,9 @@ export default function TableSelectedAction({
   return (
     <Stack
       direction="row"
-      alignItems="center"
-      sx={{
+      {...other}
+      sx={[{
+        alignItems: "center",
         pl: 1,
         pr: 2,
         top: 0,
@@ -39,13 +40,11 @@ export default function TableSelectedAction({
         height: 58,
         position: 'absolute',
         bgcolor: 'primary.lighter',
+
         ...(dense && {
           height: 38,
         }),
-        ...sx,
-      }}
-      {...other}
-    >
+      }, ...(Array.isArray(sx) ? sx : [sx])]}>
       <Checkbox
         indeterminate={!!numSelected && numSelected < rowCount}
         checked={!!rowCount && numSelected === rowCount}

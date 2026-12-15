@@ -46,10 +46,13 @@ export default function SettingsDrawer() {
   const renderHead = (
     <Stack
       direction="row"
-      alignItems="center"
-      justifyContent="space-between"
-      sx={{ py: 2, pr: 1, pl: 2.5 }}
-    >
+      sx={{
+        alignItems: "center",
+        justifyContent: "space-between",
+        py: 2,
+        pr: 1,
+        pl: 2.5
+      }}>
       <Typography variant="h6" sx={{ flexGrow: 1 }}>
         Giao diện
       </Typography>

@@ -119,7 +119,9 @@ export function DestinationListView() {
       headerName: 'Destination',
       width: 220,
       renderCell: ({ row }) => (
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} sx={{
+          alignItems: "center"
+        }}>
           <span>{row.name}</span>
           {!row.enabled && <Label>tắt</Label>}
         </Stack>
@@ -221,7 +223,9 @@ export function DestinationListView() {
               onChange={(e) => setForm({ ...form, chatId: e.target.value })}
               error={!!form.chatId && !isInteger(form.chatId)}
               helperText="ID của group / channel, thường có dạng -100xxxxxxxxxx. Bot phải là thành viên của chat."
-              InputProps={{ sx: { fontFamily: 'monospace' } }}
+              slotProps={{
+                input: { sx: { fontFamily: 'monospace' } }
+              }}
             />
             <TextField
               label="Topic ID (tuỳ chọn)"
@@ -229,7 +233,9 @@ export function DestinationListView() {
               onChange={(e) => setForm({ ...form, messageThreadId: e.target.value })}
               error={!!form.messageThreadId && !isInteger(form.messageThreadId)}
               helperText="message_thread_id của topic trong supergroup bật Topics. Để trống nếu gửi vào chat chung."
-              InputProps={{ sx: { fontFamily: 'monospace' } }}
+              slotProps={{
+                input: { sx: { fontFamily: 'monospace' } }
+              }}
             />
             <FormControlLabel
               control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}

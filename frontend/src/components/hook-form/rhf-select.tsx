@@ -41,24 +41,27 @@ export function RHFSelect({
           {...field}
           select
           fullWidth
-          SelectProps={{
-            native,
-            MenuProps: {
-              PaperProps: {
-                sx: {
-                  ...(!native && {
-                    maxHeight: typeof maxHeight === 'number' ? maxHeight : 'unset',
-                  }),
-                  ...PaperPropsSx,
-                },
-              },
-            },
-            sx: { textTransform: 'capitalize' },
-          }}
           error={!!error}
           helperText={error ? error?.message : helperText}
           {...other}
-        >
+          slotProps={{
+            select: {
+              native,
+              MenuProps: {
+                slotProps: {
+                  paper: {
+                    sx: {
+                      ...(!native && {
+                        maxHeight: typeof maxHeight === 'number' ? maxHeight : 'unset',
+                      }),
+                      ...PaperPropsSx,
+                    },
+                  },
+                },
+              },
+              sx: { textTransform: 'capitalize' },
+            }
+          }}>
           {children}
         </TextField>
       )}

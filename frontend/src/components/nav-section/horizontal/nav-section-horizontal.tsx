@@ -13,14 +13,12 @@ function NavSectionHorizontal({ data, slotProps, sx, ...other }: NavProps) {
       component="nav"
       id="nav-section-horizontal"
       direction="row"
-      alignItems="center"
       spacing={`${slotProps?.gap || 6}px`}
-      sx={{
-        mx: 'auto',
-        ...sx,
-      }}
       {...other}
-    >
+      sx={[{
+        alignItems: "center",
+        mx: 'auto',
+      }, ...(Array.isArray(sx) ? sx : [sx])]}>
       {data.map((group, index) => (
         <Group key={group.subheader || index} items={group.items} slotProps={slotProps} />
       ))}

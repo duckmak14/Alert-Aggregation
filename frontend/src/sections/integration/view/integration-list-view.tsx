@@ -347,24 +347,28 @@ function TokenDialog({ token, onClose }: { token: { name: string; token: string 
         <TextField
           fullWidth
           value={token?.token ?? ''}
-          InputProps={{
-            readOnly: true,
-            endAdornment: (
-              <IconButton
-                onClick={() => {
-                  copy(token?.token ?? '');
-                  enqueueSnackbar('Đã chép token');
-                }}
-              >
-                <Iconify icon="solar:copy-bold" />
-              </IconButton>
-            ),
+          slotProps={{
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <IconButton
+                  onClick={() => {
+                    copy(token?.token ?? '');
+                    enqueueSnackbar('Đã chép token');
+                  }}
+                >
+                  <Iconify icon="solar:copy-bold" />
+                </IconButton>
+              ),
+            }
           }}
         />
         <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>
           Cấu hình Alertmanager
         </Typography>
-        <TextField fullWidth multiline value={config} InputProps={{ readOnly: true, sx: { fontFamily: 'monospace', fontSize: 13 } }} />
+        <TextField fullWidth multiline value={config} slotProps={{
+          input: { readOnly: true, sx: { fontFamily: 'monospace', fontSize: 13 } }
+        }} />
         <Typography variant="caption" component="div" sx={{ mt: 1, color: 'text.secondary' }}>
           Heartbeat: thêm một route trong Alertmanager gửi alert <b>Watchdog</b> tới receiver này (repeat_interval 1m).
         </Typography>
