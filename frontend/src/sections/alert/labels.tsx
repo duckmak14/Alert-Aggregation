@@ -64,6 +64,7 @@ function describeEvent(kind: string, detail: Record<string, unknown>): string {
     alertmanager: 'Alertmanager báo resolved',
     all_resolved: 'Alertmanager báo cả nhóm đã resolved',
     gone: 'không còn trong snapshot',
+    heartbeat: 'Heartbeat đã có lại',
   };
   switch (kind) {
     case 'created':

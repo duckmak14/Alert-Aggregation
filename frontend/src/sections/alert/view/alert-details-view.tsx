@@ -50,6 +50,7 @@ const REASON: Record<string, string> = {
   alertmanager: 'Alertmanager',
   all_resolved: 'cả nhóm resolved',
   gone: 'vắng khỏi snapshot',
+  heartbeat: 'Heartbeat có lại',
 };
 
 const MESSAGE_STATE: Record<GroupMessage['state'], { text: string; color: 'success' | 'info' | 'warning' | 'error' }> = {

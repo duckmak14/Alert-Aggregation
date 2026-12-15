@@ -1,6 +1,9 @@
 //! "Groups writer": xử lý snapshot, định tuyến, gom Alert Group, vòng đời và lệnh của người dùng.
 //! Mọi thay đổi Alert Group chạy trong transaction giữ `GROUPS_LOCK` (advisory lock), nên chỉ một nơi ghi tại một thời điểm.
-use crate::alertmanager::{is_heartbeat, severity_level, severity_rank, Incoming, Labels, WebhookPayload};
+use crate::alertmanager::{
+    heartbeat_lost_alert, is_heartbeat, severity_level, severity_rank, Incoming, Labels, WebhookPayload,
+    HEARTBEAT_LOST_FINGERPRINT, HEARTBEAT_LOST_MINUTES,
+};
 use crate::error::{AppError, AppResult};
 use crate::matchers::{self, Route};
 use crate::messenger;
@@ -10,6 +13,7 @@ use serde_json::{json, Value};
 use sqlx::types::Json as DbJson;
 use sqlx::{FromRow, PgConnection, PgPool};
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const GROUPS_LOCK: i64 = 0x0A1E_47A6;
@@ -540,7 +544,8 @@ struct GraceAlert {
 }
 
 /// Hết hạn snooze, hết grace period sau resolve tay, nhóm mở không còn alert firing, dọn snapshot cũ.
-pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
+/// `started`: lúc worker của process này khởi động (xem `heartbeats`).
+pub async fn sweep(pool: &PgPool, started: Instant) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
     lock(&mut tx).await?;
 
@@ -556,6 +561,7 @@ pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
 
     ack_timeouts(&mut tx).await?;
     reminders(&mut tx).await?;
+    heartbeats(&mut tx, started).await?;
 
     // Alert vẫn firing sau grace period của nhóm bị resolve tay (hoặc mất nhóm) → định tuyến lại.
     let leftovers: Vec<GraceAlert> = sqlx::query_as(
@@ -597,6 +603,73 @@ pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
         .await?;
 
     tx.commit().await?;
+    Ok(())
+}
+
+#[derive(FromRow)]
+struct LostHeartbeat {
+    id: Uuid,
+    name: String,
+    static_labels: DbJson<Labels>,
+    last_heartbeat_at: DateTime<Utc>,
+    alert_id: Option<Uuid>,
+}
+
+/// Internal alert khi mất Heartbeat: Integration (đang bật, đã từng có Heartbeat) không nhận Watchdog quá
+/// `HEARTBEAT_LOST_MINUTES` → alert `HeartbeatLost` firing, định tuyến như alert mới; Heartbeat về hoặc Integration bị
+/// tắt → resolve lý do `heartbeat`.
+///
+/// Không tạo mới khi process mới chạy chưa đủ `HEARTBEAT_LOST_MINUTES` (backend vừa tắt lâu thì mọi Heartbeat đều cũ),
+/// hoặc Integration còn snapshot `pending` (Watchdog có thể đang chờ xử lý).
+async fn heartbeats(conn: &mut PgConnection, started: Instant) -> anyhow::Result<()> {
+    let mut touched = BTreeSet::new();
+
+    let resolved: Vec<ResolvedAlert> = sqlx::query_as(
+        "UPDATE alerts a SET status = 'resolved', resolved_reason = 'heartbeat', ends_at = now(), missing_since = NULL \
+         FROM integrations i \
+         WHERE a.integration_id = i.id AND a.fingerprint = $1 AND a.status = 'firing' \
+           AND (NOT i.enabled OR i.last_heartbeat_at > now() - make_interval(mins => $2)) \
+         RETURNING a.id, a.alertname, a.alert_group_id",
+    )
+    .bind(HEARTBEAT_LOST_FINGERPRINT)
+    .bind(HEARTBEAT_LOST_MINUTES)
+    .fetch_all(&mut *conn)
+    .await?;
+    note_resolved(conn, &resolved, "heartbeat", &mut touched).await?;
+
+    let warmed_up = started.elapsed() >= Duration::from_secs(60 * HEARTBEAT_LOST_MINUTES as u64);
+    if warmed_up {
+        let lost: Vec<LostHeartbeat> = sqlx::query_as(
+            "SELECT i.id, i.name, i.static_labels, i.last_heartbeat_at, a.id AS alert_id FROM integrations i \
+             LEFT JOIN alerts a ON a.integration_id = i.id AND a.fingerprint = $1 \
+             WHERE i.enabled AND i.last_heartbeat_at <= now() - make_interval(mins => $2) \
+               AND (a.id IS NULL OR a.status <> 'firing') \
+               AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.integration_id = i.id AND s.status = 'pending')",
+        )
+        .bind(HEARTBEAT_LOST_FINGERPRINT)
+        .bind(HEARTBEAT_LOST_MINUTES)
+        .fetch_all(&mut *conn)
+        .await?;
+        if !lost.is_empty() {
+            let routes = load_routes(conn).await?;
+            for i in lost {
+                let alert = heartbeat_lost_alert(&i.name, &i.static_labels.0, i.last_heartbeat_at, Utc::now());
+                let alert_id = match i.alert_id {
+                    Some(id) => {
+                        refresh_alert(conn, id, None, &alert).await?;
+                        id
+                    }
+                    None => insert_alert(conn, i.id, None, &alert).await?,
+                };
+                tracing::warn!(integration = %i.name, "mất Heartbeat, tạo alert nội bộ HeartbeatLost");
+                touched.insert(route_alert(conn, &routes, alert_id, &alert.labels, &alert.alertname, None).await?);
+            }
+        }
+    }
+
+    for gid in touched {
+        refresh_group(conn, gid).await?;
+    }
     Ok(())
 }
 

@@ -39,7 +39,7 @@ export type Alert = {
   namespace: string | null;
   instance: string | null;
   status: 'firing' | 'resolved';
-  resolvedReason: 'alertmanager' | 'all_resolved' | 'gone' | null;
+  resolvedReason: 'alertmanager' | 'all_resolved' | 'gone' | 'heartbeat' | null;
   labels: Record<string, string>;
   annotations: Record<string, string>;
   generatorUrl: string | null;

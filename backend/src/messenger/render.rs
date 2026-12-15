@@ -65,7 +65,7 @@ fn local_time(t: DateTime<Utc>) -> String {
 }
 
 /// Giờ Việt Nam đầy đủ, dạng `2026-12-15 10:04:05 (GMT+7)`.
-fn local_datetime(t: DateTime<Utc>) -> String {
+pub(crate) fn local_datetime(t: DateTime<Utc>) -> String {
     format!("{} (GMT+7)", t.with_timezone(&vn()).format("%Y-%m-%d %H:%M:%S"))
 }
 
