@@ -55,9 +55,9 @@ spec:
             # Giai đoạn Shadow: gửi Alert Group sang Telegram, chạy song song receiver cũ.
             - name: Telegram__Enabled
               value: "true"
-            # Nút Ack / Snooze / Resolve trong Telegram: bật sau khi đã bấm thử trên bot thật.
+            # Nút Ack / Snooze / Resolve trong Telegram (chỉ người đã liên kết tài khoản bấm được).
             - name: Telegram__Actions
-              value: "false"
+              value: "true"
           readinessProbe:
             httpGet:
               path: /healthz

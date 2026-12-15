@@ -36,6 +36,9 @@ prometheus:
     type: NodePort
     nodePort: 30090
   prometheusSpec:
+    # Địa chỉ mở được từ trình duyệt: Prometheus gắn vào generatorURL của mỗi alert (link "Mở trong Prometheus").
+    # Thiếu thì link là tên Service trong cluster (kps-prometheus.monitoring:9090), bấm không mở được.
+    externalUrl: http://172.16.66.98:30090
     retention: 15d
     retentionSize: 18GB
     resources:
@@ -60,6 +63,8 @@ alertmanager:
     type: NodePort
     nodePort: 30093
   alertmanagerSpec:
+    # Địa chỉ mở được từ trình duyệt, gửi kèm webhook trong trường externalURL.
+    externalUrl: http://172.16.66.98:30093
     retention: 120h
     resources:
       requests: { cpu: 50m, memory: 64Mi }
@@ -79,7 +84,8 @@ alertmanager:
     #   kubectl -n monitoring create secret generic alert-aggregation-webhook --from-literal=token=<token của nguồn>
     secrets:
       - alert-aggregation-webhook
-  # Mọi cảnh báo gửi về Alert Aggregation (backend chạy trong cluster); Watchdog / InfoInhibitor giữ ở "null".
+  # Mọi cảnh báo gửi về Alert Aggregation (backend chạy trong cluster); InfoInhibitor giữ ở "null".
+  # Watchdog (luôn firing) là Heartbeat: gửi lại mỗi phút, vì Alert Aggregation coi mất Heartbeat sau 5 phút không nhận.
   config:
     global:
       resolve_timeout: 5m
@@ -90,8 +96,11 @@ alertmanager:
       group_interval: 5m
       repeat_interval: 4h
       routes:
-        - receiver: "null"
+        - receiver: alert-aggregation
           matchers: ['alertname = "Watchdog"']
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 1m
         - receiver: "null"
           matchers: ['alertname = "InfoInhibitor"']
     receivers:
