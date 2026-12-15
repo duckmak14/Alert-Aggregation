@@ -7,12 +7,16 @@ use uuid::Uuid;
 
 /// Telegram giới hạn 4096 ký tự; chừa chỗ cho phần cuối tin.
 const MAX_LEN: usize = 3800;
-const MAX_ALERT_LINES: usize = 5;
+/// Số alert hiện khối đầy đủ; alert sau đó mỗi cái một dòng (tối đa `MAX_ALERT_LINES`).
+const MAX_FULL_ALERTS: usize = 3;
+const MAX_ALERT_LINES: usize = 10;
+const MAX_SUMMARY: usize = 300;
+const MAX_DESCRIPTION: usize = 300;
+const MAX_ACTION: usize = 200;
+const SEPARATOR: &str = "━━━━━━━━━━━━━━━━━━━━";
 /// Quá chừng này sự kiện loud dồn lại thì gộp thành một reply.
 pub const MAX_SEPARATE_REPLIES: usize = 5;
 const MAX_SUMMARY_LINES: usize = 20;
-/// Label hiện cạnh tên alert, theo thứ tự.
-const SHOWN_LABELS: [&str; 4] = ["namespace", "pod", "instance", "job"];
 
 pub struct GroupView {
     pub id: Uuid,
@@ -29,7 +33,13 @@ pub struct GroupView {
 
 pub struct AlertView {
     pub alertname: String,
+    /// `firing` / `resolved`.
+    pub status: String,
     pub labels: BTreeMap<String, String>,
+    pub annotations: BTreeMap<String, String>,
+    pub generator_url: Option<String>,
+    pub starts_at: DateTime<Utc>,
+    pub ends_at: Option<DateTime<Utc>>,
 }
 
 pub struct EntryView {
@@ -54,28 +64,64 @@ pub fn escape(text: &str) -> String {
 
 /// Giờ Việt Nam (UTC+7), dạng `dd/MM HH:mm`.
 fn local_time(t: DateTime<Utc>) -> String {
-    let vn = FixedOffset::east_opt(7 * 3600).expect("offset hợp lệ");
-    t.with_timezone(&vn).format("%d/%m %H:%M").to_string()
+    t.with_timezone(&vn()).format("%d/%m %H:%M").to_string()
+}
+
+/// Giờ Việt Nam đầy đủ, dạng `2026-12-15 10:04:05 (GMT+7)`.
+fn local_datetime(t: DateTime<Utc>) -> String {
+    format!("{} (GMT+7)", t.with_timezone(&vn()).format("%Y-%m-%d %H:%M:%S"))
+}
+
+fn vn() -> FixedOffset {
+    FixedOffset::east_opt(7 * 3600).expect("offset hợp lệ")
+}
+
+/// Cắt chuỗi tối đa `max` ký tự (thêm "…"), rồi escape.
+fn clip(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return escape(text);
+    }
+    let cut: String = text.chars().take(max).collect();
+    format!("{}…", escape(cut.trim_end()))
+}
+
+/// Chỉ giữ link http(s): Telegram trả 400 cho link hỏng, làm tin bị chặn.
+fn safe_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    let ok = (url.starts_with("https://") || url.starts_with("http://"))
+        && url.len() <= 1000
+        && !url.chars().any(char::is_whitespace);
+    ok.then(|| escape(url))
+}
+
+/// Dòng đầu: mức độ (theo template của đội vận hành) + số và tiêu đề nhóm.
+fn header_line(g: &GroupView) -> String {
+    let title: String = g.title.chars().take(200).collect();
+    let level = if g.status == "resolved" {
+        "✅ <b>RESOLVED</b>".to_owned()
+    } else {
+        match g.severity.as_str() {
+            "critical" => "🔥 <b>CRITICAL</b>".to_owned(),
+            "warning" => "⚠️ <b>WARNING</b>".to_owned(),
+            "info" => "ℹ️ <b>INFO</b>".to_owned(),
+            other => format!("🚨 <b>{}</b>", escape(&other.to_uppercase())),
+        }
+    };
+    format!("{level} · <b>#{} {}</b>", g.number, escape(&title))
 }
 
 fn status_line(g: &GroupView) -> String {
-    let (emoji, text) = match g.status.as_str() {
-        "acknowledged" => (
-            "🟡",
-            match &g.owner_name {
-                Some(owner) => format!("Đã ack bởi {}", escape(owner)),
-                None => "Đã ack".to_owned(),
-            },
-        ),
-        "snoozed" => (
-            "💤",
-            match g.snoozed_until {
-                Some(t) => format!("Snooze đến {}", local_time(t)),
-                None => "Snooze không hạn".to_owned(),
-            },
-        ),
-        "resolved" => (
-            "✅",
+    let status = match g.status.as_str() {
+        "acknowledged" => match &g.owner_name {
+            Some(owner) => format!("🟡 Đã ack bởi {}", escape(owner)),
+            None => "🟡 Đã ack".to_owned(),
+        },
+        "snoozed" => match g.snoozed_until {
+            Some(t) => format!("💤 Snooze đến {}", local_time(t)),
+            None => "💤 Snooze không hạn".to_owned(),
+        },
+        "resolved" => {
             if g.resolved_by.as_deref() == Some("user") {
                 match &g.owner_name {
                     Some(owner) => format!("Đã resolve bởi {}", escape(owner)),
@@ -83,58 +129,161 @@ fn status_line(g: &GroupView) -> String {
                 }
             } else {
                 "Đã resolve (hệ thống)".to_owned()
-            },
-        ),
-        _ => ("🔴", "Đang firing".to_owned()),
+            }
+        }
+        _ => "🔴 Đang firing".to_owned(),
     };
-    format!("{emoji} <b>{}</b> · {text}", escape(&g.severity.to_uppercase()))
+    match &g.route_name {
+        Some(route) => format!("{status} · Route: {}", escape(route)),
+        None => status,
+    }
 }
 
+/// Các label hiện trong khối alert, theo thứ tự của template (gộp một dòng cho gọn).
+const SHOWN_LABELS: [(&str, &str); 10] = [
+    ("ocp_cluster", "Cluster"),
+    ("namespace", "Namespace"),
+    ("pod", "Pod"),
+    ("instance", "Instance"),
+    ("node", "Node"),
+    ("job", "Job"),
+    ("service", "Service"),
+    ("path", "Path"),
+    ("category", "Category"),
+    ("priority", "Priority"),
+];
+
+fn labels_line(a: &AlertView) -> Option<String> {
+    let parts: Vec<String> = SHOWN_LABELS
+        .iter()
+        .filter_map(|(key, name)| {
+            a.labels
+                .get(*key)
+                .filter(|v| !v.is_empty())
+                .map(|v| format!("{name}: <code>{}</code>", clip(v, 120)))
+        })
+        .collect();
+    (!parts.is_empty()).then(|| format!("🏷 {}", parts.join(" · ")))
+}
+
+fn annotation<'a>(a: &'a AlertView, key: &str) -> Option<&'a str> {
+    a.annotations.get(key).map(|v| v.trim()).filter(|v| !v.is_empty())
+}
+
+/// Khối đầy đủ của một alert (rút gọn từ template: bỏ Impact, Quick checks, Escalation — xem trên web).
+fn alert_block(a: &AlertView) -> String {
+    let mut lines = vec![SEPARATOR.to_owned()];
+    if a.status == "resolved" {
+        lines.push(format!("✅ <code>{}</code>", escape(&a.alertname)));
+    } else {
+        lines.push(format!("<code>{}</code>", escape(&a.alertname)));
+    }
+    lines.extend(labels_line(a));
+    if let Some(owner) = annotation(a, "owner") {
+        lines.push(format!("👥 Owner: <code>{}</code>", clip(owner, 100)));
+    }
+    if let Some(summary) = annotation(a, "summary") {
+        lines.push(format!("💡 {}", clip(summary, MAX_SUMMARY)));
+    }
+    if a.status != "resolved" {
+        if let Some(description) = annotation(a, "description") {
+            lines.push(format!("📝 {}", clip(description, MAX_DESCRIPTION)));
+        }
+        if let Some(action) = annotation(a, "action") {
+            lines.push(format!("🛠 {}", clip(action, MAX_ACTION)));
+        }
+    }
+    let mut time = format!("🕒 <code>{}</code>", local_datetime(a.starts_at));
+    if a.status == "resolved"
+        && let Some(end) = a.ends_at
+    {
+        time.push_str(&format!(" → 🏁 <code>{}</code>", local_datetime(end)));
+    }
+    lines.push(time);
+    let links: Vec<String> = [
+        ("📊", "Dashboard", annotation(a, "dashboard_url")),
+        ("📖", "Runbook", annotation(a, "runbook_url")),
+        ("🔗", "Alert", a.generator_url.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(icon, label, url)| {
+        url.and_then(safe_url)
+            .map(|u| format!("{icon} <a href=\"{u}\">{label}</a>"))
+    })
+    .collect();
+    if !links.is_empty() {
+        lines.push(links.join(" · "));
+    }
+    lines.join("\n")
+}
+
+/// Một dòng ngắn cho alert không đủ chỗ hiện khối đầy đủ.
 fn alert_line(a: &AlertView) -> String {
     let mut line = format!("• <code>{}</code>", escape(&a.alertname));
-    for key in SHOWN_LABELS {
-        if let Some(value) = a.labels.get(key).filter(|v| !v.is_empty()) {
-            line.push_str(&format!(" {key}={}", escape(value)));
+    for (key, _) in SHOWN_LABELS
+        .iter()
+        .filter(|(k, _)| ["namespace", "pod", "instance"].contains(k))
+    {
+        if let Some(value) = a.labels.get(*key).filter(|v| !v.is_empty()) {
+            line.push_str(&format!(" {key}={}", clip(value, 80)));
         }
     }
     line
 }
 
-/// Tin gốc của một Alert Group. `alerts` là các alert đang firing.
+/// Tin gốc của một Alert Group, bố cục theo template Telegram của đội vận hành (đã rút gọn).
+/// `alerts`: alert đang firing; nhóm đã resolve thì là các alert của lần firing cuối.
 pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>) -> String {
-    let title: String = g.title.chars().take(256).collect();
-    let mut lines = vec![status_line(g), format!("<b>#{} {}</b>", g.number, escape(&title))];
-
-    let mut meta = Vec::new();
-    if let Some(route) = &g.route_name {
-        meta.push(format!("Route: {}", escape(route)));
-    }
-    meta.push(format!("{} alert đang firing", g.firing_count));
-    if g.status != "acknowledged"
-        && g.status != "resolved"
-        && let Some(owner) = &g.owner_name
-    {
-        meta.push(format!("Owner: {}", escape(owner)));
-    }
-    lines.push(meta.join(" · "));
+    let mut lines = vec![header_line(g), status_line(g)];
+    let mut names: Vec<&str> = alerts.iter().map(|a| a.alertname.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let alertname = match names.as_slice() {
+        [one] => escape(one),
+        _ => escape(&g.title.chars().take(200).collect::<String>()),
+    };
+    let total = if g.status == "resolved" {
+        alerts.len()
+    } else {
+        g.firing_count.max(0) as usize
+    };
+    lines.push(format!(
+        "<b>Alert:</b> <code>{alertname}</code> · <b>Total:</b> <code>{total}</code>"
+    ));
 
     let footer = public_url.map(|url| {
         format!(
-            "<a href=\"{}/dashboard/alerts/{}/\">Xem chi tiết</a>",
+            "🔎 <a href=\"{}/dashboard/alerts/{}/\">Xem chi tiết</a>",
             escape(url),
             g.id
         )
     });
-    let footer_len = footer.as_ref().map_or(0, |f| f.len() + 1);
+    // Chừa chỗ cho chân tin và dòng "… và N alert khác".
+    let reserve = footer.as_ref().map_or(0, |f| f.len() + 1) + 60;
+    let mut used: usize = lines.iter().map(|l| l.len() + 1).sum::<usize>() + reserve;
 
-    let mut used: usize = lines.iter().map(|l| l.len() + 1).sum::<usize>() + footer_len;
     let mut shown = 0;
-    for a in alerts.iter().take(MAX_ALERT_LINES) {
-        let line = alert_line(a);
-        if used + line.len() + 1 + 40 > MAX_LEN {
+    for a in alerts.iter().take(MAX_FULL_ALERTS) {
+        let block = alert_block(a);
+        if used + block.len() + 1 > MAX_LEN {
             break;
         }
-        used += line.len() + 1;
+        used += block.len() + 1;
+        lines.push(block);
+        shown += 1;
+    }
+    let mut compact = false;
+    for a in alerts.iter().skip(shown).take(MAX_ALERT_LINES) {
+        let line = alert_line(a);
+        let extra = if compact { 0 } else { SEPARATOR.len() + 1 };
+        if used + extra + line.len() + 1 > MAX_LEN {
+            break;
+        }
+        if !compact {
+            lines.push(SEPARATOR.to_owned());
+            compact = true;
+        }
+        used += extra + line.len() + 1;
         lines.push(line);
         shown += 1;
     }
@@ -142,6 +291,7 @@ pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>
         lines.push(format!("… và {} alert khác", alerts.len() - shown));
     }
     if let Some(footer) = footer {
+        lines.push(String::new());
         lines.push(footer);
     }
     lines.join("\n")
@@ -251,8 +401,19 @@ mod tests {
     fn alert(name: &str, pairs: &[(&str, &str)]) -> AlertView {
         AlertView {
             alertname: name.to_owned(),
+            status: "firing".to_owned(),
             labels: pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            annotations: BTreeMap::new(),
+            generator_url: None,
+            starts_at: "2026-12-15T03:04:05Z".parse().unwrap(),
+            ends_at: None,
         }
+    }
+
+    fn annotated(name: &str, notes: &[(&str, &str)]) -> AlertView {
+        let mut a = alert(name, &[("namespace", "prod"), ("pod", "api-1")]);
+        a.annotations = notes.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+        a
     }
 
     fn entry(id: i64, kind: &str, detail: Value) -> EntryView {
@@ -267,23 +428,86 @@ mod tests {
     fn escapes_html_in_values() {
         let mut g = group("firing");
         g.title = "<b>x</b> & \"y\"".to_owned();
-        let text = render_root(&g, &[alert("A<1>", &[("pod", "p&q")])], None);
+        let mut a = annotated("A<1>", &[("summary", "p&q <script>")]);
+        a.labels.insert("pod".to_owned(), "p&q".to_owned());
+        let text = render_root(&g, &[a], None);
         assert!(text.contains("#42 &lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;"));
-        assert!(text.contains("<code>A&lt;1&gt;</code> pod=p&amp;q"));
+        assert!(text.contains("<code>A&lt;1&gt;</code>"));
+        assert!(text.contains("Pod: <code>p&amp;q</code>"));
+        assert!(text.contains("💡 p&amp;q &lt;script&gt;"));
         assert!(!text.contains("<b>x</b>"));
     }
 
     #[test]
-    fn root_shows_status_route_and_link() {
-        let mut g = group("acknowledged");
-        g.owner_name = Some("Nguyễn A".to_owned());
-        let text = render_root(&g, &[], Some("https://alert.local"));
-        assert!(text.starts_with("🟡 <b>CRITICAL</b> · Đã ack bởi Nguyễn A"));
-        assert!(text.contains("Route: ocp-prod · 2 alert đang firing"));
-        assert!(!text.contains("Owner:"));
-        assert!(text.ends_with(
-            "<a href=\"https://alert.local/dashboard/alerts/00000000-0000-0000-0000-000000000000/\">Xem chi tiết</a>"
+    fn root_follows_ops_template() {
+        let mut a = annotated(
+            "KubePodCrashLooping",
+            &[
+                ("summary", "Pod restart liên tục"),
+                ("description", "Pod api-1 restart 5 lần"),
+                ("action", "Xem log"),
+                ("impact", "API chậm"),
+                ("command", "oc logs api-1"),
+                ("owner", "team-a"),
+                ("runbook_url", "https://wiki/rb"),
+                ("dashboard_url", "javascript:alert(1)"),
+            ],
+        );
+        a.generator_url = Some("http://prom/graph?g0.expr=up".to_owned());
+        let text = render_root(&group("firing"), &[a], Some("https://alert.local"));
+        assert!(
+            text.starts_with("🔥 <b>CRITICAL</b> · <b>#42 KubePodCrashLooping</b>\n🔴 Đang firing · Route: ocp-prod")
+        );
+        assert!(text.contains("<b>Alert:</b> <code>KubePodCrashLooping</code> · <b>Total:</b> <code>2</code>"));
+        assert!(text.contains("🏷 Namespace: <code>prod</code> · Pod: <code>api-1</code>"));
+        assert!(text.contains("👥 Owner: <code>team-a</code>"));
+        assert!(text.contains("💡 Pod restart liên tục\n📝 Pod api-1 restart 5 lần\n🛠 Xem log"));
+        // Giờ Việt Nam.
+        assert!(text.contains("🕒 <code>2026-12-15 10:04:05 (GMT+7)</code>"));
+        // Phần rút gọn: không có Impact, Quick checks.
+        assert!(!text.contains("API chậm") && !text.contains("oc logs"));
+        // Link lạ bị bỏ, link http(s) giữ.
+        assert!(text.contains(
+            "📖 <a href=\"https://wiki/rb\">Runbook</a> · 🔗 <a href=\"http://prom/graph?g0.expr=up\">Alert</a>"
         ));
+        assert!(!text.contains("javascript:") && !text.contains("Dashboard"));
+        assert!(text.ends_with("/\">Xem chi tiết</a>"));
+    }
+
+    #[test]
+    fn root_severity_and_status_variants() {
+        let mut g = group("acknowledged");
+        g.severity = "warning".to_owned();
+        g.owner_name = Some("Nguyễn A".to_owned());
+        assert!(render_root(&g, &[], None)
+            .starts_with("⚠️ <b>WARNING</b> · <b>#42 KubePodCrashLooping</b>\n🟡 Đã ack bởi Nguyễn A"));
+        g.severity = "info".to_owned();
+        g.status = "snoozed".to_owned();
+        let text = render_root(&g, &[], None);
+        assert!(text.starts_with("ℹ️ <b>INFO</b>") && text.contains("💤 Snooze không hạn"));
+        g.snoozed_until = Some("2026-12-14T03:00:00Z".parse().unwrap());
+        assert!(render_root(&g, &[], None).contains("Snooze đến 14/12 10:00"));
+        g.severity = "page".to_owned();
+        g.status = "firing".to_owned();
+        assert!(render_root(&g, &[], None).starts_with("🚨 <b>PAGE</b>"));
+    }
+
+    #[test]
+    fn root_resolved_shows_recovery_times_only() {
+        let mut g = group("resolved");
+        let mut a = annotated("A", &[("summary", "s"), ("description", "chi tiết dài")]);
+        a.status = "resolved".to_owned();
+        a.ends_at = Some("2026-12-15T04:00:00Z".parse().unwrap());
+        let text = render_root(&g, &[a], None);
+        assert!(text.starts_with("✅ <b>RESOLVED</b> · <b>#42 KubePodCrashLooping</b>\nĐã resolve (hệ thống) · Route"));
+        assert!(text.contains("<b>Total:</b> <code>1</code>"));
+        assert!(text.contains("✅ <code>A</code>"));
+        assert!(text.contains("💡 s") && !text.contains("chi tiết dài"));
+        assert!(
+            text.contains("🕒 <code>2026-12-15 10:04:05 (GMT+7)</code> → 🏁 <code>2026-12-15 11:00:00 (GMT+7)</code>")
+        );
+        g.resolved_by = Some("user".to_owned());
+        assert!(render_root(&g, &[], None).contains("Đã resolve bởi người dùng"));
     }
 
     #[test]
@@ -292,29 +516,40 @@ mod tests {
     }
 
     #[test]
-    fn root_status_variants() {
-        let mut g = group("resolved");
-        assert!(render_root(&g, &[], None).starts_with("✅ <b>CRITICAL</b> · Đã resolve (hệ thống)"));
-        g.resolved_by = Some("user".to_owned());
-        assert!(render_root(&g, &[], None).contains("Đã resolve bởi người dùng"));
-        let mut g = group("snoozed");
-        assert!(render_root(&g, &[], None).contains("💤 <b>CRITICAL</b> · Snooze không hạn"));
-        g.snoozed_until = Some("2026-12-14T03:00:00Z".parse().unwrap());
-        assert!(render_root(&g, &[], None).contains("Snooze đến 14/12 10:00"));
+    fn root_full_blocks_then_compact_lines() {
+        let alerts: Vec<AlertView> = (0..20)
+            .map(|i| annotated(&format!("A{i}"), &[("summary", "s")]))
+            .collect();
+        let text = render_root(&group("firing"), &alerts, None);
+        assert_eq!(text.matches("💡 s").count(), MAX_FULL_ALERTS);
+        assert_eq!(text.matches("• ").count(), MAX_ALERT_LINES);
+        assert!(text.contains("… và 7 alert khác"));
+        assert!(text.contains("<b>Alert:</b> <code>KubePodCrashLooping</code>"));
     }
 
     #[test]
-    fn root_caps_alert_lines() {
-        let alerts: Vec<AlertView> = (0..8).map(|i| alert(&format!("A{i}"), &[])).collect();
-        let text = render_root(&group("firing"), &alerts, None);
-        assert_eq!(text.matches("• ").count(), 5);
-        assert!(text.contains("… và 3 alert khác"));
+    fn root_clips_long_annotations() {
+        let long = "x".repeat(2000);
+        let text = render_root(&group("firing"), &[annotated("A", &[("description", &long)])], None);
+        assert!(text.contains(&format!("📝 {}…", "x".repeat(MAX_DESCRIPTION))));
+        assert!(!text.contains(&"x".repeat(MAX_DESCRIPTION + 1)));
     }
 
     #[test]
     fn root_stays_under_telegram_limit() {
-        let long = "x".repeat(3000);
-        let alerts: Vec<AlertView> = (0..5).map(|_| alert("A", &[("pod", &long)])).collect();
+        let long = "<&>".repeat(1000);
+        let notes = [
+            ("summary", long.as_str()),
+            ("description", long.as_str()),
+            ("action", long.as_str()),
+        ];
+        let alerts: Vec<AlertView> = (0..30)
+            .map(|_| {
+                let mut a = annotated("A", &notes);
+                a.labels.insert("instance".to_owned(), long.clone());
+                a
+            })
+            .collect();
         let text = render_root(&group("firing"), &alerts, Some("https://alert.local"));
         assert!(text.chars().count() <= 4096, "{}", text.chars().count());
         assert!(text.contains("alert khác"));

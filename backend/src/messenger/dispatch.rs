@@ -87,7 +87,12 @@ struct GroupRow {
 #[derive(FromRow)]
 struct AlertRow {
     alertname: String,
+    status: String,
     labels: DbJson<BTreeMap<String, String>>,
+    annotations: DbJson<BTreeMap<String, String>>,
+    generator_url: Option<String>,
+    starts_at: DateTime<Utc>,
+    ends_at: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow)]
@@ -170,10 +175,14 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     else {
         return Ok(false);
     };
+    // Nhóm đang mở: alert đang firing. Nhóm đã resolve: các alert của nhóm, mới kết thúc trước.
     let alerts: Vec<AlertRow> = sqlx::query_as(
-        "SELECT alertname, labels FROM alerts WHERE alert_group_id = $1 AND status = 'firing' ORDER BY starts_at, id",
+        "SELECT alertname, status, labels, annotations, generator_url, starts_at, ends_at FROM alerts \
+         WHERE alert_group_id = $1 AND ($2 OR status = 'firing') \
+         ORDER BY CASE WHEN $2 THEN ends_at END DESC NULLS LAST, starts_at, id LIMIT 50",
     )
     .bind(row.alert_group_id)
+    .bind(group.status == "resolved")
     .fetch_all(&d.pool)
     .await?;
     let entries: Vec<EntryRow> = sqlx::query_as(
@@ -200,7 +209,12 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         .into_iter()
         .map(|a| AlertView {
             alertname: a.alertname,
+            status: a.status,
             labels: a.labels.0,
+            annotations: a.annotations.0,
+            generator_url: a.generator_url,
+            starts_at: a.starts_at,
+            ends_at: a.ends_at,
         })
         .collect();
     let entries: Vec<EntryView> = entries
