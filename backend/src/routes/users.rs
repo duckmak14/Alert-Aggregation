@@ -156,7 +156,7 @@ pub async fn update(
     sqlx::query(
         "UPDATE users SET display_name = COALESCE($2, display_name), roles = COALESCE($3, roles), \
            disabled_at = CASE WHEN $4 IS NULL THEN disabled_at WHEN $4 THEN COALESCE(disabled_at, now()) END, \
-           tokens_valid_after = CASE WHEN $4 AND disabled_at IS NULL THEN now() ELSE tokens_valid_after END, \
+           tokens_valid_after = CASE WHEN $4 AND disabled_at IS NULL THEN date_trunc('second', now()) + interval '1 second' ELSE tokens_valid_after END, \
            updated_at = now() \
          WHERE id = $1",
     )
@@ -186,7 +186,9 @@ pub async fn reset_password(
     let hash = hash_password(password.clone()).await?;
     let mut conn = state.pool.acquire().await?;
     let updated = sqlx::query(
-        "UPDATE users SET password_hash = $2, must_change_password = true, tokens_valid_after = now(), \
+        // Thu hồi cả token cấp trong giây hiện tại (xem `auth::session_revoked`).
+        "UPDATE users SET password_hash = $2, must_change_password = true, \
+           tokens_valid_after = date_trunc('second', now()) + interval '1 second', \
            updated_at = now() WHERE id = $1",
     )
     .bind(id)

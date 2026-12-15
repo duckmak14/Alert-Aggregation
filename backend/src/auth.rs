@@ -171,8 +171,9 @@ impl FromRequestParts<AppState> for CurrentUser {
     }
 }
 
-/// Token cấp (`iat`, giây) trước `tokens_valid_after` thì hết hiệu lực. So theo giây (làm tròn xuống): token mới cấp
-/// ngay sau khi đổi mật khẩu, cùng giây đó, vẫn dùng được.
+/// Token cấp (`iat`, giây) trước `tokens_valid_after` thì hết hiệu lực. `iat` chỉ có giây nên so theo giây (làm tròn
+/// xuống): người dùng tự đổi mật khẩu đặt `now()` để token mới cấp cùng giây vẫn dùng được; Admin khoá / đặt lại mật
+/// khẩu đặt đầu giây kế tiếp để thu hồi cả token cấp trong giây hiện tại.
 pub fn session_revoked(iat: i64, tokens_valid_after: Option<DateTime<Utc>>) -> bool {
     tokens_valid_after.is_some_and(|t| iat < t.timestamp())
 }
@@ -190,6 +191,10 @@ mod tests {
         // Token cấp ngay sau khi đổi mật khẩu, cùng giây: vẫn dùng được.
         assert!(!session_revoked(s, Some(t)));
         assert!(!session_revoked(s + 1, Some(t)));
+        // Admin khoá / đặt lại mật khẩu: đầu giây kế tiếp → token cùng giây cũng bị thu hồi.
+        let next: DateTime<Utc> = "2026-12-15T03:00:01Z".parse().unwrap();
+        assert!(session_revoked(s, Some(next)));
+        assert!(!session_revoked(s + 1, Some(next)));
     }
 
     const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
