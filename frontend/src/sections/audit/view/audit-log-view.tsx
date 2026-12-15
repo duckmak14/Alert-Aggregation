@@ -30,7 +30,7 @@ import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
 import type { AuditEntry } from 'src/types/alerting';
 
-import { AUDIT_TARGET_TYPES, auditActionLabel, formatAuditValue, summarizeAuditChanges } from '../labels';
+import { auditActionLabel, formatAuditValue, AUDIT_TARGET_TYPES, summarizeAuditChanges } from '../labels';
 
 // ----------------------------------------------------------------------
 
@@ -69,11 +69,11 @@ export function AuditLogView() {
   const resetPage = () => setPagination((p) => ({ ...p, page: 0 }));
 
   const columns: GridColDef<AuditEntry>[] = [
-    { field: 'at', headerName: 'Thời gian', width: 150, renderCell: ({ row }) => fDateTime(row.at) },
+    { field: 'at', headerName: 'Thời gian', width: 140, renderCell: ({ row }) => fDateTime(row.at) },
     {
       field: 'actorLabel',
       headerName: 'Người làm',
-      width: 210,
+      width: 190,
       renderCell: ({ row }) => (
         <Stack sx={{ py: 0.5 }}>
           <Typography variant="body2">{row.actorLabel || '—'}</Typography>
@@ -88,7 +88,7 @@ export function AuditLogView() {
     {
       field: 'action',
       headerName: 'Hành động',
-      width: 190,
+      width: 170,
       renderCell: ({ row }) =>
         row.action === 'auth.login_failed' ? (
           <Label color="error">{auditActionLabel(row.action)}</Label>
@@ -99,7 +99,7 @@ export function AuditLogView() {
     {
       field: 'targetLabel',
       headerName: 'Đối tượng',
-      width: 210,
+      width: 180,
       renderCell: ({ row }) => (
         <Stack sx={{ py: 0.5 }}>
           <Typography variant="body2">{row.targetLabel ?? '—'}</Typography>
@@ -113,7 +113,7 @@ export function AuditLogView() {
       field: 'changes',
       headerName: 'Thay đổi',
       flex: 1,
-      minWidth: 260,
+      minWidth: 220,
       sortable: false,
       renderCell: ({ row }) => (
         <Typography variant="body2" sx={{ color: 'text.secondary', wordBreak: 'break-word' }}>
