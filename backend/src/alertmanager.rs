@@ -98,6 +98,56 @@ pub fn is_heartbeat(alertname: &str) -> bool {
     alertname == "Watchdog"
 }
 
+/// Không nhận Watchdog trong chừng này phút → Integration mất Heartbeat. API (`integrations.rs`,
+/// `alert_groups.rs`) viết cứng cùng giá trị trong SQL: đổi ở đây thì đổi cả hai nơi đó.
+pub const HEARTBEAT_LOST_MINUTES: i32 = 5;
+/// Alert nội bộ khi mất Heartbeat: mỗi Integration tối đa một dòng (`UNIQUE (integration_id, fingerprint)`).
+pub const HEARTBEAT_LOST_ALERTNAME: &str = "HeartbeatLost";
+pub const HEARTBEAT_LOST_FINGERPRINT: &str = "internal:heartbeat";
+
+/// Dựng alert nội bộ `HeartbeatLost` cho một Integration, đi qua đúng đường chuẩn hoá của alert Alertmanager:
+/// Static labels chỉ bổ sung, không ghi đè `alertname` / `severity` / `integration`.
+pub fn heartbeat_lost_alert(
+    integration: &str,
+    static_labels: &Labels,
+    last_heartbeat_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Incoming {
+    let labels: Labels = [
+        ("alertname", HEARTBEAT_LOST_ALERTNAME),
+        ("severity", "critical"),
+        ("integration", integration),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    let annotations: Labels = [
+        (
+            "summary".to_owned(),
+            format!("Không nhận Watchdog từ Integration {integration} trong {HEARTBEAT_LOST_MINUTES} phút"),
+        ),
+        (
+            "description".to_owned(),
+            format!(
+                "Lần cuối nhận Heartbeat: {}. Kiểm Alertmanager, mạng tới Alert Aggregation và route Watchdog.",
+                crate::messenger::render::local_datetime(last_heartbeat_at)
+            ),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    AmAlert {
+        status: "firing".to_owned(),
+        labels,
+        annotations,
+        starts_at: now,
+        ends_at: None,
+        generator_url: None,
+        fingerprint: Some(HEARTBEAT_LOST_FINGERPRINT.to_owned()),
+    }
+    .into_incoming(static_labels)
+}
+
 /// Mức độ của Alert Group: critical / warning / info; giá trị lạ tính là warning.
 pub fn severity_level(severity: Option<&str>) -> &'static str {
     match severity.map(str::to_lowercase).as_deref() {
@@ -123,6 +173,44 @@ fn fingerprint_of(labels: &Labels) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heartbeat_lost_alert_keeps_own_labels_over_static_labels() {
+        let statics: Labels = [
+            ("cluster", "ocp-prod"),
+            ("severity", "info"),
+            ("alertname", "X"),
+            ("integration", "Y"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let last = "2026-12-15T03:00:00Z".parse().unwrap();
+        let now = "2026-12-15T03:06:00Z".parse().unwrap();
+        let a = heartbeat_lost_alert("k8s-vicmetrics", &statics, last, now);
+
+        assert!(a.firing);
+        assert_eq!(a.fingerprint, HEARTBEAT_LOST_FINGERPRINT);
+        assert_eq!(a.alertname, "HeartbeatLost");
+        assert_eq!(a.severity.as_deref(), Some("critical"));
+        assert_eq!(a.labels["integration"], "k8s-vicmetrics");
+        assert_eq!(a.labels["cluster"], "ocp-prod");
+        assert_eq!(a.starts_at, now);
+        assert_eq!(a.ends_at, None);
+        assert_eq!(a.generator_url, None);
+        assert!(a.annotations["summary"].contains("k8s-vicmetrics"));
+        // Giờ Việt Nam: 03:00 UTC → 10:00 GMT+7.
+        assert!(a.annotations["description"].contains("2026-12-15 10:00:00 (GMT+7)"));
+    }
+
+    #[test]
+    fn heartbeat_lost_alert_without_static_labels() {
+        let t = "2026-12-15T03:00:00Z".parse().unwrap();
+        let a = heartbeat_lost_alert("vm-prod", &Labels::new(), t, t);
+        assert_eq!(a.labels.len(), 3);
+        assert_eq!(a.namespace, None);
+        assert_eq!(a.instance, None);
+    }
 
     fn payload(json: &str) -> WebhookPayload {
         serde_json::from_str(json).unwrap()

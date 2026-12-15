@@ -74,6 +74,8 @@ receivers:
 
 Gửi alert `Watchdog` (luôn firing) tới cùng receiver, `repeat_interval: 1m`. Không nhận Watchdog trong 5 phút → Integration báo "mất heartbeat". Watchdog không được lưu thành alert.
 
+Mất heartbeat thì hệ thống tự tạo alert nội bộ `HeartbeatLost` (critical, label `integration=<tên>` + Static labels), đi qua Route → Alert Group → Telegram như alert thường; Watchdog có lại (hoặc Integration bị tắt) thì alert tự resolve. Integration chưa từng gửi Watchdog không bị báo. 5 phút đầu sau khi backend khởi động chỉ resolve, không tạo mới.
+
 ## Kiểm thử
 
 `cargo test` chạy unit test (parse payload, matcher, định tuyến). Luồng end-to-end cần Postgres thật.

@@ -10,8 +10,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(30);
 
 pub fn spawn(pool: PgPool) {
     tokio::spawn(async move {
+        let started = Instant::now();
         loop {
-            if let Err(error) = run(&pool).await {
+            if let Err(error) = run(&pool, started).await {
                 tracing::error!(error = format!("{error:#}"), "worker dừng, chạy lại sau 5 s");
                 tokio::time::sleep(POLL).await;
             }
@@ -19,7 +20,7 @@ pub fn spawn(pool: PgPool) {
     });
 }
 
-async fn run(pool: &PgPool) -> anyhow::Result<()> {
+async fn run(pool: &PgPool, started: Instant) -> anyhow::Result<()> {
     let mut listener = PgListener::connect_with(pool).await?;
     listener.listen(CHANNEL).await?;
     let mut last_sweep: Option<Instant> = None;
@@ -28,7 +29,7 @@ async fn run(pool: &PgPool) -> anyhow::Result<()> {
         while process_next(pool).await? {}
 
         if last_sweep.is_none_or(|t| t.elapsed() >= SWEEP_EVERY) {
-            groups::sweep(pool).await?;
+            groups::sweep(pool, started).await?;
             last_sweep = Some(Instant::now());
         }
 
