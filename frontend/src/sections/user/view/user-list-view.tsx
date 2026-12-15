@@ -56,7 +56,7 @@ export function UserListView() {
   const { user: me } = useAuthContext();
   const isAdmin = !!me?.roles?.includes('Admin');
   const { enqueueSnackbar } = useSnackbar();
-  const { users, isLoading, mutate } = useUsers();
+  const { users, isLoading, mutate } = useUsers(isAdmin);
 
   const [editing, setEditing] = useState<UserAdmin | 'new' | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);

@@ -215,8 +215,9 @@ export async function deleteTelegramLink() {
 // ----------------------------------------------------------------------
 // Quản lý người dùng (Admin).
 
-export function useUsers() {
-  const { data, isLoading, mutate } = useSWR<UserAdmin[]>(endpoints.users.list, fetcher, REFRESH);
+/** `enabled = false` (không phải Admin): không gọi API, tránh 403. */
+export function useUsers(enabled: boolean) {
+  const { data, isLoading, mutate } = useSWR<UserAdmin[]>(enabled ? endpoints.users.list : null, fetcher, REFRESH);
   return { users: data ?? [], isLoading, mutate };
 }
 
