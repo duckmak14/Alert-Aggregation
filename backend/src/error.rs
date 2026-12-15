@@ -11,6 +11,8 @@ pub enum AppError {
     Forbidden,
     NotFound(String),
     Conflict(String),
+    /// Còn mật khẩu tạm: mọi API trừ `/auth/me`, `/me/password` trả 403 với `code` để frontend chuyển màn đổi mật khẩu.
+    MustChangePassword,
     Internal(anyhow::Error),
 }
 
@@ -27,6 +29,11 @@ impl IntoResponse for AppError {
             ),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             AppError::Conflict(m) => (StatusCode::CONFLICT, m),
+            AppError::MustChangePassword => {
+                let message = "Cần đổi mật khẩu trước khi tiếp tục.";
+                let body = json!({ "status": 403, "message": message, "code": "must_change_password" });
+                return (StatusCode::FORBIDDEN, Json(body)).into_response();
+            }
             AppError::Internal(error) => {
                 tracing::error!(error = ?error, "internal error");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Lỗi hệ thống.".to_owned())

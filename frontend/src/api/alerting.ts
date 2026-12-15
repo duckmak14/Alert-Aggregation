@@ -7,6 +7,7 @@ import type {
   Route,
   Summary,
   Snapshot,
+  UserAdmin,
   AlertGroup,
   Destination,
   Integration,
@@ -14,6 +15,7 @@ import type {
   RouteTestResult,
   TelegramLinkCode,
   AlertGroupDetails,
+  WithTemporaryPassword,
 } from 'src/types/alerting';
 
 // ----------------------------------------------------------------------
@@ -208,6 +210,39 @@ export async function createTelegramLink() {
 
 export async function deleteTelegramLink() {
   await axios.delete(endpoints.auth.telegramLink);
+}
+
+// ----------------------------------------------------------------------
+// Quản lý người dùng (Admin).
+
+/** `enabled = false` (không phải Admin): không gọi API, tránh 403. */
+export function useUsers(enabled: boolean) {
+  const { data, isLoading, mutate } = useSWR<UserAdmin[]>(enabled ? endpoints.users.list : null, fetcher, REFRESH);
+  return { users: data ?? [], isLoading, mutate };
+}
+
+export type UserInput = {
+  email: string;
+  displayName: string;
+  roles: string[];
+  disabled: boolean;
+};
+
+/** Tạo tài khoản: trả mật khẩu tạm (một lần). */
+export async function createUser(input: Pick<UserInput, 'email' | 'displayName' | 'roles'>) {
+  const res = await axios.post<WithTemporaryPassword>(endpoints.users.list, input);
+  return res.data;
+}
+
+export async function updateUser(id: string, input: Partial<Omit<UserInput, 'email'>>) {
+  const res = await axios.patch<UserAdmin>(endpoints.users.details(id), input);
+  return res.data;
+}
+
+/** Đặt lại mật khẩu: trả mật khẩu tạm mới (một lần). */
+export async function resetUserPassword(id: string) {
+  const res = await axios.post<WithTemporaryPassword>(endpoints.users.resetPassword(id));
+  return res.data;
 }
 
 // ----------------------------------------------------------------------

@@ -167,3 +167,25 @@ export type Snapshot = {
 };
 
 export type GroupCommand = 'ack' | 'unack' | 'snooze' | 'unsnooze' | 'resolve' | 'unresolve' | 'notes';
+
+// Quản lý người dùng (Admin).
+export type UserRole = 'Admin' | 'User';
+
+export type UserAdmin = {
+  id: string;
+  email: string;
+  displayName: string;
+  roles: UserRole[];
+  /** Khác null: tài khoản đã bị khoá. */
+  disabledAt: string | null;
+  mustChangePassword: boolean;
+  telegramLinked: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+};
+
+/** Mật khẩu tạm chỉ trả đúng một lần (tạo tài khoản / đặt lại mật khẩu). */
+export type WithTemporaryPassword = {
+  user: UserAdmin;
+  temporaryPassword: string;
+};

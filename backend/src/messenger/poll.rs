@@ -23,6 +23,7 @@ const RETRY: Duration = Duration::from_secs(5);
 const LOCK_RETRY: Duration = Duration::from_secs(15);
 const NOT_LINKED: &str = "Tài khoản Telegram của bạn chưa liên kết. Trên web: menu tài khoản → Liên kết Telegram.";
 const STALE: &str = "Nút này không còn hiệu lực.";
+const DISABLED: &str = "Tài khoản đã bị khoá.";
 
 pub struct Poller {
     pub pool: PgPool,
@@ -143,7 +144,7 @@ async fn link(pool: &PgPool, telegram_user_id: i64, code: &str) -> anyhow::Resul
     let mut tx = pool.begin().await?;
     let user: Option<(Uuid, String)> = sqlx::query_as(
         "WITH used AS (DELETE FROM telegram_link_codes WHERE code_hash = $1 AND expires_at > now() RETURNING user_id) \
-         SELECT u.id, u.email FROM users u JOIN used ON used.user_id = u.id",
+         SELECT u.id, u.email FROM users u JOIN used ON used.user_id = u.id WHERE u.disabled_at IS NULL",
     )
     .bind(hash_link_code(code))
     .fetch_optional(&mut *tx)
@@ -213,14 +214,20 @@ async fn handle_callback(p: &Poller, cq: &Value) -> anyhow::Result<()> {
         return Ok(());
     };
     let from_id = cq.pointer("/from/id").and_then(Value::as_i64).unwrap_or(0);
-    let user: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE telegram_user_id = $1")
-        .bind(from_id)
-        .fetch_optional(&p.pool)
-        .await?;
-    let Some(user_id) = user else {
+    let user: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, disabled_at IS NOT NULL FROM users WHERE telegram_user_id = $1")
+            .bind(from_id)
+            .fetch_optional(&p.pool)
+            .await?;
+    let Some((user_id, disabled)) = user else {
         answer(NOT_LINKED, true).await;
         return Ok(());
     };
+    // Tài khoản bị khoá: giữ liên kết (mở khoá là dùng lại được) nhưng không cho thao tác.
+    if disabled {
+        answer(DISABLED, true).await;
+        return Ok(());
+    }
 
     let n = target.number;
     let (command, done) = match callback {

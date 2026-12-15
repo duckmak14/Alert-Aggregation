@@ -68,6 +68,15 @@ export function AuthProvider({ children }: Props) {
     setState({ loading: false, user: CONFIG.auth.skip ? DEV_USER : null });
   }, []);
 
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const res = await axios.post<{ accessToken: string; user: AuthUser }>(endpoints.auth.password, {
+      currentPassword,
+      newPassword,
+    });
+    setSession(res.data.accessToken);
+    setState({ loading: false, user: res.data.user });
+  }, []);
+
   const status = state.loading ? 'loading' : state.user ? 'authenticated' : 'unauthenticated';
 
   const value = useMemo(
@@ -79,8 +88,9 @@ export function AuthProvider({ children }: Props) {
       unauthenticated: status === 'unauthenticated',
       login,
       logout,
+      changePassword,
     }),
-    [state.user, status, login, logout]
+    [state.user, status, login, logout, changePassword]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
