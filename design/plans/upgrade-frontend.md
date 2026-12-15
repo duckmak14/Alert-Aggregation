@@ -1,6 +1,6 @@
 # Plan nâng cấp gói frontend (tụt major)
 
-Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 đã merge (PR #3). Đang làm Đợt 1. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
+Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5) đã merge. Đang làm Đợt 2. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
 
 Nhánh này đã làm sẵn bước nhỏ: Dockerfile chạy `node:26-alpine` (Node 26 là Active LTS từ 10/2026) và `engines.node` là `>=24`.
 
@@ -59,6 +59,7 @@ Hai điểm cần xử lý bất kể có nâng gói hay không:
   - `react-hooks` 6/7 đưa rule React Compiler vào preset. Config hiện bật rule thủ công nên ít đổi, nhưng có thể xuất hiện cảnh báo mới.
   - perfectionist 5 đổi tên một số option sort *(cần xác minh với các custom group hiện có)*.
 - Rủi ro: `eslint-plugin-import` và `eslint-plugin-react` có thể chưa khai peer ESLint 10. Nếu vậy thì giữ ESLint 9 cho đợt này (xem Q4).
+- **Kết quả (2026-12-15):** `eslint-plugin-import` 2.32, `eslint-plugin-react` 7.37, `eslint-plugin-jsx-a11y` 6.10 chỉ khai peer tới ESLint 9 → giữ `eslint`/`@eslint/js` 9.39 (Q4). Đã nâng các plugin tương thích; perfectionist 5 đổi `customGroups` sang mảng, `newlinesBetween` sang số, bỏ nhóm `object`. Quay lại ESLint 10 khi ba plugin trên hỗ trợ.
 - Màn ảnh hưởng: không có. Có thể phải `lint:fix` lại thứ tự import trên nhiều file, nên **làm khi không có nhánh tính năng lớn đang mở** để tránh conflict.
 
 ### Đợt 3: Form (`zod` 3→4, `@hookform/resolvers` 3→7)
