@@ -1,4 +1,4 @@
-//! Client Bot API của Telegram: `sendMessage`, `editMessageText`.
+//! Client Bot API của Telegram: gửi / sửa tin, bàn phím, callback, long polling `getUpdates`.
 //! Bot token nằm trong URL gọi API: **không bao giờ log URL** (lỗi reqwest được bỏ URL trước khi đưa ra ngoài).
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -27,6 +27,8 @@ impl std::fmt::Display for TgError {
         }
     }
 }
+
+impl std::error::Error for TgError {}
 
 /// Phân loại phản hồi lỗi của Bot API (`ok: false`).
 pub fn classify(status: u16, description: &str, retry_after: Option<u64>) -> TgError {
@@ -67,10 +69,16 @@ impl Telegram {
     }
 
     async fn call(&self, method: &str, body: Value) -> Result<Value, TgError> {
-        let response = self
-            .http
-            .post(format!("{}/{method}", self.base))
-            .json(&body)
+        self.call_with_timeout(method, body, None).await
+    }
+
+    /// `timeout`: ghi đè thời gian chờ mặc định (10 s), dùng cho long polling `getUpdates`.
+    async fn call_with_timeout(&self, method: &str, body: Value, timeout: Option<Duration>) -> Result<Value, TgError> {
+        let mut request = self.http.post(format!("{}/{method}", self.base)).json(&body);
+        if let Some(t) = timeout {
+            request = request.timeout(t);
+        }
+        let response = request
             .send()
             .await
             .map_err(|e| TgError::Transient(format!("{method}: {}", e.without_url())))?;
@@ -97,6 +105,7 @@ impl Telegram {
         thread_id: Option<i64>,
         text: &str,
         reply_to: Option<i64>,
+        reply_markup: Option<&Value>,
     ) -> Result<i64, TgError> {
         let mut body = json!({
             "chat_id": chat_id,
@@ -110,6 +119,9 @@ impl Telegram {
         if let Some(message_id) = reply_to {
             body["reply_parameters"] = json!({ "message_id": message_id, "allow_sending_without_reply": false });
         }
+        if let Some(markup) = reply_markup {
+            body["reply_markup"] = markup.clone();
+        }
         let result = self.call("sendMessage", body).await?;
         result
             .get("message_id")
@@ -117,18 +129,74 @@ impl Telegram {
             .ok_or_else(|| TgError::Transient("sendMessage: phản hồi thiếu message_id".to_owned()))
     }
 
-    pub async fn edit_message_text(&self, chat_id: i64, message_id: i64, text: &str) -> Result<(), TgError> {
-        let body = json!({
+    /// Sửa nội dung tin. `reply_markup = None` thì Telegram bỏ bàn phím đang có.
+    pub async fn edit_message_text(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        text: &str,
+        reply_markup: Option<&Value>,
+    ) -> Result<(), TgError> {
+        let mut body = json!({
             "chat_id": chat_id,
             "message_id": message_id,
             "text": text,
             "parse_mode": "HTML",
             "link_preview_options": { "is_disabled": true },
         });
+        if let Some(markup) = reply_markup {
+            body["reply_markup"] = markup.clone();
+        }
         match self.call("editMessageText", body).await {
             Ok(_) | Err(TgError::NotModified) => Ok(()),
             Err(e) => Err(e),
         }
+    }
+
+    /// Chỉ đổi bàn phím (mở / đóng menu snooze), không đụng nội dung.
+    pub async fn edit_message_reply_markup(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        reply_markup: Option<&Value>,
+    ) -> Result<(), TgError> {
+        let markup = reply_markup
+            .cloned()
+            .unwrap_or_else(|| json!({ "inline_keyboard": [] }));
+        let body = json!({ "chat_id": chat_id, "message_id": message_id, "reply_markup": markup });
+        match self.call("editMessageReplyMarkup", body).await {
+            Ok(_) | Err(TgError::NotModified) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Trả lời một lần bấm nút (bắt buộc, nếu không client Telegram hiện vòng chờ). `text` rỗng = không hiện gì.
+    pub async fn answer_callback_query(&self, callback_id: &str, text: &str, alert: bool) -> Result<(), TgError> {
+        let body = json!({ "callback_query_id": callback_id, "text": text, "show_alert": alert });
+        self.call("answerCallbackQuery", body).await.map(|_| ())
+    }
+
+    /// Long polling: chờ tối đa `wait` giây cho update mới từ `offset`.
+    pub async fn get_updates(&self, offset: i64, wait: u64) -> Result<Vec<Value>, TgError> {
+        let body = json!({
+            "offset": offset,
+            "timeout": wait,
+            "allowed_updates": ["message", "callback_query"],
+        });
+        let result = self
+            .call_with_timeout("getUpdates", body, Some(Duration::from_secs(wait + 10)))
+            .await?;
+        Ok(result.as_array().cloned().unwrap_or_default())
+    }
+
+    /// `username` của bot (không kèm `@`), để hướng dẫn người dùng nhắn `/link`.
+    pub async fn bot_username(&self) -> Result<String, TgError> {
+        let result = self.call("getMe", json!({})).await?;
+        result
+            .get("username")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| TgError::Transient("getMe: phản hồi thiếu username".to_owned()))
     }
 }
 

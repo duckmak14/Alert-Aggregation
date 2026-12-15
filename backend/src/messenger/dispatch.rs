@@ -2,6 +2,7 @@
 //!
 //! Nhận việc bằng lease `claimed_until` trong một câu lệnh ngắn (không giữ khoá dòng hay `groups::lock` khi gọi mạng),
 //! nên groups writer không bao giờ phải chờ Telegram và nhiều replica không gửi trùng.
+use super::actions;
 use super::render::{self, Action, AlertView, EntryView, GroupView};
 use super::telegram::{Telegram, TgError};
 use super::CHANNEL;
@@ -25,6 +26,8 @@ pub struct Dispatcher {
     pub pool: PgPool,
     pub telegram: Arc<Telegram>,
     pub public_url: Option<String>,
+    /// Gắn nút thao tác dưới tin gốc (`Telegram:Actions`).
+    pub actions: bool,
 }
 
 pub fn spawn(dispatcher: Dispatcher) {
@@ -209,8 +212,18 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         })
         .collect();
 
+    let status = view.status.clone();
     let text = render::render_root(&view, &alerts, d.public_url.as_deref());
-    let hash = render::content_hash(&text);
+    // Bàn phím là một phần nội dung: tắt / bật `Actions` hay đổi trạng thái đều làm tin gốc được sửa.
+    let keyboard = if d.actions {
+        actions::keyboard(&status, row.id, false)
+    } else {
+        None
+    };
+    let hash = render::content_hash(&match &keyboard {
+        Some(k) => format!("{text}\n{k}"),
+        None => text.clone(),
+    });
     let actions = render::plan(
         row.message_id.is_some(),
         &hash,
@@ -229,7 +242,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
             Action::SendRoot { up_to } => {
                 let id = d
                     .telegram
-                    .send_message(row.chat_id, row.message_thread_id, &text, None)
+                    .send_message(row.chat_id, row.message_thread_id, &text, None, keyboard.as_ref())
                     .await?;
                 message_id = Some(id);
                 sqlx::query(
@@ -246,7 +259,9 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
             }
             Action::EditRoot => {
                 let id = message_id.expect("EditRoot chỉ có khi đã có tin gốc");
-                d.telegram.edit_message_text(row.chat_id, id, &text).await?;
+                d.telegram
+                    .edit_message_text(row.chat_id, id, &text, keyboard.as_ref())
+                    .await?;
                 sqlx::query("UPDATE group_messages SET rendered_hash = $2, updated_at = now() WHERE id = $1")
                     .bind(row.id)
                     .bind(&hash)
@@ -256,7 +271,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
             Action::Reply { text, up_to } => {
                 let root = message_id.expect("reply luôn sau tin gốc");
                 d.telegram
-                    .send_message(row.chat_id, row.message_thread_id, &text, Some(root))
+                    .send_message(row.chat_id, row.message_thread_id, &text, Some(root), None)
                     .await?;
                 sqlx::query("UPDATE group_messages SET last_timeline_id_sent = $2, updated_at = now() WHERE id = $1")
                     .bind(row.id)

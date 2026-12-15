@@ -397,6 +397,6 @@ pub async fn command(
         "notes" => Command::Note(body.text.unwrap_or_default()),
         other => return Err(AppError::NotFound(format!("Không có lệnh `{other}`."))),
     };
-    groups::execute(&state.pool, id, user.id, command).await?;
+    groups::execute(&state.pool, id, user.id, command, None).await?;
     Ok(Json(load_details(&state, id).await?))
 }

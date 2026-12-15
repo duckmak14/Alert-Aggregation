@@ -157,6 +157,15 @@ fn entry_line(e: &EntryView) -> String {
         }
         "resolved" => "✅ Đã resolve (hệ thống)".to_owned(),
         "snooze_ended" => "⏰ Hết snooze, nhóm firing lại".to_owned(),
+        "ack_timeout" => format!(
+            "⌛ Quá {} phút sau khi ack chưa xong, nhóm firing lại",
+            e.detail.get("minutes").and_then(Value::as_i64).unwrap_or(0)
+        ),
+        "reminder" => format!(
+            "🔔 Nhắc lại ({}/{}): nhóm vẫn firing, chưa ai nhận",
+            e.detail.get("count").and_then(Value::as_i64).unwrap_or(0),
+            e.detail.get("max").and_then(Value::as_i64).unwrap_or(0)
+        ),
         "severity_raised" => format!(
             "⬆️ Mức độ tăng: {} → <b>{}</b>",
             escape(&text("from").to_uppercase()),
@@ -330,6 +339,17 @@ mod tests {
         assert_eq!(replies[0].1, 25);
         assert!(replies[0].0.starts_with("<b>25 sự kiện:</b>\n… 5 sự kiện cũ hơn"));
         assert!(replies[0].0.contains("WARNING → <b>CRITICAL</b>"));
+    }
+
+    #[test]
+    fn replies_for_act_events() {
+        let entries = vec![
+            entry(1, "ack_timeout", json!({ "minutes": 30 })),
+            entry(2, "reminder", json!({ "count": 2, "max": 3, "minutes": 15 })),
+        ];
+        let replies = render_replies(&entries);
+        assert_eq!(replies[0].0, "⌛ Quá 30 phút sau khi ack chưa xong, nhóm firing lại");
+        assert_eq!(replies[1].0, "🔔 Nhắc lại (2/3): nhóm vẫn firing, chưa ai nhận");
     }
 
     #[test]

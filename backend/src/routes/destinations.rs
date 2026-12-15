@@ -176,7 +176,7 @@ pub async fn test(user: CurrentUser, State(state): State<AppState>, Path(id): Pa
         messenger::render::escape(&destination.name)
     );
     let message_id = telegram
-        .send_message(destination.chat_id, destination.message_thread_id, &text, None)
+        .send_message(destination.chat_id, destination.message_thread_id, &text, None, None)
         .await
         .map_err(|e| match e {
             TgError::RetryAfter(s) => AppError::BadRequest(format!("Telegram yêu cầu chờ {s} giây rồi thử lại.")),
