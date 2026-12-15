@@ -2,6 +2,7 @@
 //!
 //! Nhận việc bằng lease `claimed_until` trong một câu lệnh ngắn (không giữ khoá dòng hay `groups::lock` khi gọi mạng),
 //! nên groups writer không bao giờ phải chờ Telegram và nhiều replica không gửi trùng.
+use super::actions;
 use super::render::{self, Action, AlertView, EntryView, GroupView};
 use super::telegram::{Telegram, TgError};
 use super::CHANNEL;
@@ -24,7 +25,8 @@ const PACE: Duration = Duration::from_millis(1100);
 pub struct Dispatcher {
     pub pool: PgPool,
     pub telegram: Arc<Telegram>,
-    pub public_url: Option<String>,
+    /// Gắn nút thao tác dưới tin gốc (`Telegram:Actions`).
+    pub actions: bool,
 }
 
 pub fn spawn(dispatcher: Dispatcher) {
@@ -69,7 +71,6 @@ struct Claimed {
 
 #[derive(FromRow)]
 struct GroupRow {
-    id: Uuid,
     number: i64,
     title: String,
     status: String,
@@ -84,7 +85,11 @@ struct GroupRow {
 #[derive(FromRow)]
 struct AlertRow {
     alertname: String,
+    status: String,
     labels: DbJson<BTreeMap<String, String>>,
+    annotations: DbJson<BTreeMap<String, String>>,
+    starts_at: DateTime<Utc>,
+    ends_at: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow)]
@@ -156,7 +161,7 @@ impl From<TgError> for Failure {
 /// Trả `true` nếu có gọi Telegram.
 async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     let Some(group): Option<GroupRow> = sqlx::query_as(
-        "SELECT g.id, g.number, g.title, g.status, g.severity, g.resolved_by, g.snoozed_until, g.firing_count, \
+        "SELECT g.number, g.title, g.status, g.severity, g.resolved_by, g.snoozed_until, g.firing_count, \
                 r.name AS route_name, u.display_name AS owner_name \
          FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id \
          WHERE g.id = $1",
@@ -167,10 +172,14 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     else {
         return Ok(false);
     };
+    // Nhóm đang mở: alert đang firing. Nhóm đã resolve: các alert của nhóm, mới kết thúc trước.
     let alerts: Vec<AlertRow> = sqlx::query_as(
-        "SELECT alertname, labels FROM alerts WHERE alert_group_id = $1 AND status = 'firing' ORDER BY starts_at, id",
+        "SELECT alertname, status, labels, annotations, starts_at, ends_at FROM alerts \
+         WHERE alert_group_id = $1 AND ($2 OR status = 'firing') \
+         ORDER BY CASE WHEN $2 THEN ends_at END DESC NULLS LAST, starts_at, id LIMIT 50",
     )
     .bind(row.alert_group_id)
+    .bind(group.status == "resolved")
     .fetch_all(&d.pool)
     .await?;
     let entries: Vec<EntryRow> = sqlx::query_as(
@@ -182,7 +191,6 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     .await?;
 
     let view = GroupView {
-        id: group.id,
         number: group.number,
         title: group.title,
         status: group.status,
@@ -197,7 +205,11 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         .into_iter()
         .map(|a| AlertView {
             alertname: a.alertname,
+            status: a.status,
             labels: a.labels.0,
+            annotations: a.annotations.0,
+            starts_at: a.starts_at,
+            ends_at: a.ends_at,
         })
         .collect();
     let entries: Vec<EntryView> = entries
@@ -209,8 +221,18 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         })
         .collect();
 
-    let text = render::render_root(&view, &alerts, d.public_url.as_deref());
-    let hash = render::content_hash(&text);
+    let status = view.status.clone();
+    let text = render::render_root(&view, &alerts);
+    // Bàn phím là một phần nội dung: tắt / bật `Actions` hay đổi trạng thái đều làm tin gốc được sửa.
+    let keyboard = if d.actions {
+        actions::keyboard(&status, row.id, false)
+    } else {
+        None
+    };
+    let hash = render::content_hash(&match &keyboard {
+        Some(k) => format!("{text}\n{k}"),
+        None => text.clone(),
+    });
     let actions = render::plan(
         row.message_id.is_some(),
         &hash,
@@ -229,7 +251,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
             Action::SendRoot { up_to } => {
                 let id = d
                     .telegram
-                    .send_message(row.chat_id, row.message_thread_id, &text, None)
+                    .send_message(row.chat_id, row.message_thread_id, &text, None, keyboard.as_ref())
                     .await?;
                 message_id = Some(id);
                 sqlx::query(
@@ -246,7 +268,9 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
             }
             Action::EditRoot => {
                 let id = message_id.expect("EditRoot chỉ có khi đã có tin gốc");
-                d.telegram.edit_message_text(row.chat_id, id, &text).await?;
+                d.telegram
+                    .edit_message_text(row.chat_id, id, &text, keyboard.as_ref())
+                    .await?;
                 sqlx::query("UPDATE group_messages SET rendered_hash = $2, updated_at = now() WHERE id = $1")
                     .bind(row.id)
                     .bind(&hash)
@@ -256,7 +280,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
             Action::Reply { text, up_to } => {
                 let root = message_id.expect("reply luôn sau tin gốc");
                 d.telegram
-                    .send_message(row.chat_id, row.message_thread_id, &text, Some(root))
+                    .send_message(row.chat_id, row.message_thread_id, &text, Some(root), None)
                     .await?;
                 sqlx::query("UPDATE group_messages SET last_timeline_id_sent = $2, updated_at = now() WHERE id = $1")
                     .bind(row.id)

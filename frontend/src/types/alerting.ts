@@ -121,6 +121,17 @@ export type Route = {
   updatedAt: string;
   openGroups: number;
   destinationId: string | null;
+  /** `null` = tắt. */
+  ackTimeoutMinutes: number | null;
+  /** `null` = tắt. */
+  reminderMinutes: number | null;
+};
+
+/** Mã liên kết Telegram, trả đúng một lần. */
+export type TelegramLinkCode = {
+  code: string;
+  expiresAt: string;
+  botUsername: string | null;
 };
 
 export type Destination = {

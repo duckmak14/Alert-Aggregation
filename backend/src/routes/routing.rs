@@ -32,11 +32,13 @@ pub struct RouteDto {
     updated_at: DateTime<Utc>,
     open_groups: i64,
     destination_id: Option<Uuid>,
+    ack_timeout_minutes: Option<i32>,
+    reminder_minutes: Option<i32>,
 }
 
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
-     r.is_default, r.enabled, r.created_at, r.updated_at, r.destination_id, \
+     r.is_default, r.enabled, r.created_at, r.updated_at, r.destination_id, r.ack_timeout_minutes, r.reminder_minutes, \
      (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
@@ -69,6 +71,11 @@ pub struct RouteInput {
     /// Không gửi = giữ nguyên; `null` = thôi gửi Telegram.
     #[serde(default, deserialize_with = "double_option")]
     destination_id: Option<Option<Uuid>>,
+    /// Không gửi = giữ nguyên; `null` = tắt.
+    #[serde(default, deserialize_with = "double_option")]
+    ack_timeout_minutes: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "double_option")]
+    reminder_minutes: Option<Option<i32>>,
 }
 
 async fn check_destination(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
@@ -107,6 +114,16 @@ fn normalize(matchers: Vec<String>, group_by: Vec<String>) -> AppResult<(Vec<Str
     Ok((parsed.iter().map(ToString::to_string).collect(), labels))
 }
 
+/// Ack timeout / Reminder: `None` = tắt, còn lại 1–10080 phút.
+fn validate_optional_minutes(minutes: Option<i32>, label: &str) -> AppResult<Option<i32>> {
+    match minutes {
+        Some(m) if !(1..=7 * 24 * 60).contains(&m) => Err(AppError::BadRequest(format!(
+            "{label} từ 1 đến 10080 phút (để trống là tắt)."
+        ))),
+        other => Ok(other),
+    }
+}
+
 fn validate_window(minutes: i32) -> AppResult<i32> {
     if (0..=7 * 24 * 60).contains(&minutes) {
         Ok(minutes)
@@ -138,8 +155,9 @@ pub async fn create(
     check_destination(&state, destination_id).await?;
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, destination_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, destination_id, \
+           ack_timeout_minutes, reminder_minutes) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(&name)
@@ -149,6 +167,11 @@ pub async fn create(
     .bind(validate_window(body.reopen_window_minutes.unwrap_or(60))?)
     .bind(body.enabled.unwrap_or(true))
     .bind(destination_id)
+    .bind(validate_optional_minutes(
+        body.ack_timeout_minutes.flatten(),
+        "Ack timeout",
+    )?)
+    .bind(validate_optional_minutes(body.reminder_minutes.flatten(), "Reminder")?)
     .execute(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(fetch_one(&state, id).await?)))
@@ -188,7 +211,8 @@ pub async fn update(
     // Đổi Group key không gộp / tách các nhóm đang mở: chỉ áp dụng cho alert mới.
     sqlx::query(
         "UPDATE routes SET name = $2, position = $3, matchers = $4, group_by = $5, reopen_window_minutes = $6, \
-           enabled = $7, destination_id = $8, updated_at = now() WHERE id = $1",
+           enabled = $7, destination_id = $8, ack_timeout_minutes = $9, reminder_minutes = $10, updated_at = now() \
+         WHERE id = $1",
     )
     .bind(id)
     .bind(&name)
@@ -200,6 +224,14 @@ pub async fn update(
     )?)
     .bind(current.is_default || body.enabled.unwrap_or(current.enabled))
     .bind(destination_id)
+    .bind(validate_optional_minutes(
+        body.ack_timeout_minutes.unwrap_or(current.ack_timeout_minutes),
+        "Ack timeout",
+    )?)
+    .bind(validate_optional_minutes(
+        body.reminder_minutes.unwrap_or(current.reminder_minutes),
+        "Reminder",
+    )?)
     .execute(&mut *tx)
     .await?;
     if destination_changed && destination_id.is_some() {

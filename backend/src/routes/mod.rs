@@ -20,6 +20,10 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
     let api = Router::new()
         .route("/auth/login", post(auth::login))
         .route("/auth/me", get(auth::me))
+        .route(
+            "/me/telegram-link",
+            post(auth::create_telegram_link).delete(auth::delete_telegram_link),
+        )
         .route("/webhook/alertmanager", post(webhook::receive))
         .route("/alert-groups", get(alert_groups::list))
         .route("/alert-groups/summary", get(alert_groups::summary))

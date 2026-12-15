@@ -3,7 +3,9 @@
 //! - Đường ghi (groups writer, đang giữ advisory lock) chỉ **đánh dấu** tin cần cập nhật: [`mark_dirty`],
 //!   [`attach_open_groups`]. Không gọi mạng trong lock.
 //! - [`dispatch`] chạy nền, nhận việc bằng lease (`claimed_until`) rồi gọi Telegram ngoài transaction.
+pub mod actions;
 pub mod dispatch;
+pub mod poll;
 pub mod render;
 pub mod telegram;
 

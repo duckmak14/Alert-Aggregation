@@ -68,6 +68,8 @@ pub struct TelegramConfig {
     pub enabled: bool,
     pub bot_token: Option<String>,
     pub api_base: String,
+    /// Nút thao tác dưới tin gốc + poller `getUpdates` (giai đoạn 3). Cần token.
+    pub actions: bool,
 }
 
 pub struct Config {
@@ -79,8 +81,6 @@ pub struct Config {
     pub admin_email: Option<String>,
     pub admin_password: Option<String>,
     pub telegram: TelegramConfig,
-    /// Địa chỉ web UI người dùng mở được (dựng link trong tin Telegram). Rỗng = không có link.
-    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -101,9 +101,10 @@ impl Config {
                 .unwrap_or_else(|| "https://api.telegram.org".to_owned())
                 .trim_end_matches('/')
                 .to_owned(),
+            actions: s.get("Telegram:Actions").is_some_and(|v| v == "true"),
         };
-        if telegram.enabled && telegram.bot_token.is_none() {
-            bail!("Telegram:Enabled=true nhưng thiếu Telegram:BotToken (đặt qua biến môi trường Telegram__BotToken)");
+        if (telegram.enabled || telegram.actions) && telegram.bot_token.is_none() {
+            bail!("Telegram:Enabled / Telegram:Actions bật nhưng thiếu Telegram:BotToken (đặt qua biến môi trường Telegram__BotToken)");
         }
 
         Ok(Self {
@@ -123,10 +124,6 @@ impl Config {
             admin_email: s.get("Admin:Email").filter(|v| !v.is_empty()),
             admin_password: s.get("Admin:Password").filter(|v| !v.is_empty()),
             telegram,
-            public_url: s
-                .get("App:PublicUrl")
-                .map(|v| v.trim_end_matches('/').to_owned())
-                .filter(|v| !v.is_empty()),
         })
     }
 }

@@ -39,6 +39,7 @@ export const fetcher = async (args: string | [string, AxiosRequestConfig]) => {
 export const endpoints = {
   auth: {
     me: '/api/auth/me',
+    telegramLink: '/api/me/telegram-link',
     login: '/api/auth/login',
   },
   alertGroups: {

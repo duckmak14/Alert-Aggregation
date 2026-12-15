@@ -9,4 +9,6 @@ pub struct AppState {
     pub jwt: Arc<Jwt>,
     /// Có khi đã cấu hình Telegram:BotToken (kể cả khi Telegram:Enabled=false): dùng cho nút gửi tin thử.
     pub telegram: Option<Arc<Telegram>>,
+    /// `Telegram:Actions`: cho phép liên kết tài khoản / bấm nút.
+    pub telegram_actions: bool,
 }

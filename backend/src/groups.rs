@@ -18,6 +18,8 @@ const GONE_MIN_ABSENCE_MINUTES: i32 = 15;
 /// Sau khi người dùng resolve tay, alert còn firing được giữ yên chừng này rồi mới mở nhóm mới.
 const GRACE_PERIOD_MINUTES: i32 = 10;
 const SNAPSHOT_RETENTION_DAYS: i32 = 14;
+/// Reminder: nhắc tối đa chừng này lần cho mỗi lần nhóm Firing chưa ai nhận.
+const MAX_REMINDERS: i32 = 3;
 
 pub async fn lock(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -382,6 +384,7 @@ async fn route_alert(
             let acked = g.status_before_resolve.as_deref() == Some("acknowledged") && g.owner_id.is_some();
             sqlx::query(
                 "UPDATE alert_groups SET status = $2, owner_id = CASE WHEN $2 = 'acknowledged' THEN owner_id END, \
+                   acked_at = CASE WHEN $2 = 'acknowledged' THEN now() END, \
                    resolved_by = NULL, resolved_at = NULL, status_before_resolve = NULL, snoozed_until = NULL, \
                    reopen_count = reopen_count + 1, updated_at = now() \
                  WHERE id = $1",
@@ -551,6 +554,9 @@ pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
         timeline(&mut tx, gid, "snooze_ended", true, None, json!({})).await?;
     }
 
+    ack_timeouts(&mut tx).await?;
+    reminders(&mut tx).await?;
+
     // Alert vẫn firing sau grace period của nhóm bị resolve tay (hoặc mất nhóm) → định tuyến lại.
     let leftovers: Vec<GraceAlert> = sqlx::query_as(
         "SELECT a.id, a.alertname, a.labels, g.number FROM alerts a \
@@ -594,6 +600,65 @@ pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Nhóm đã ack quá `routes.ack_timeout_minutes` mà chưa xong → về Firing, bỏ Owner, báo lại (loud).
+async fn ack_timeouts(conn: &mut PgConnection) -> sqlx::Result<()> {
+    // Nhóm ack trước khi có cột `acked_at` (hoặc dữ liệu cũ): bắt đầu tính từ bây giờ.
+    sqlx::query("UPDATE alert_groups SET acked_at = now() WHERE status = 'acknowledged' AND acked_at IS NULL")
+        .execute(&mut *conn)
+        .await?;
+    let due: Vec<(Uuid, Option<Uuid>, i32)> = sqlx::query_as(
+        "WITH due AS ( \
+           SELECT g.id, g.owner_id, r.ack_timeout_minutes AS minutes FROM alert_groups g JOIN routes r ON r.id = g.route_id \
+           WHERE g.status = 'acknowledged' AND r.ack_timeout_minutes IS NOT NULL \
+             AND g.acked_at <= now() - make_interval(mins => r.ack_timeout_minutes) FOR UPDATE OF g) \
+         UPDATE alert_groups g SET status = 'firing', owner_id = NULL, acked_at = NULL, updated_at = now() \
+         FROM due WHERE g.id = due.id RETURNING due.id, due.owner_id, due.minutes",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (gid, owner, minutes) in due {
+        let detail = json!({ "previousOwner": owner, "minutes": minutes });
+        timeline(conn, gid, "ack_timeout", true, None, detail).await?;
+    }
+    Ok(())
+}
+
+/// Nhóm Firing chưa ai nhận: nhắc lại (loud) mỗi `routes.reminder_minutes`, tối đa `MAX_REMINDERS` lần cho mỗi lần Firing.
+/// Chu kỳ bắt đầu ở lần quét đầu tiên thấy nhóm Firing (trễ tối đa một chu kỳ quét) và đặt lại khi nhóm rời Firing.
+async fn reminders(conn: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE alert_groups SET next_reminder_at = NULL, reminders_sent = 0 \
+         WHERE status <> 'firing' AND (next_reminder_at IS NOT NULL OR reminders_sent > 0)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE alert_groups g SET next_reminder_at = now() + make_interval(mins => r.reminder_minutes) \
+         FROM routes r WHERE r.id = g.route_id AND r.reminder_minutes IS NOT NULL \
+           AND g.status = 'firing' AND g.next_reminder_at IS NULL AND g.reminders_sent = 0",
+    )
+    .execute(&mut *conn)
+    .await?;
+    let due: Vec<(Uuid, i32, i32)> = sqlx::query_as(
+        "WITH due AS ( \
+           SELECT g.id, g.reminders_sent + 1 AS sent, r.reminder_minutes AS minutes \
+           FROM alert_groups g JOIN routes r ON r.id = g.route_id \
+           WHERE g.status = 'firing' AND r.reminder_minutes IS NOT NULL \
+             AND g.next_reminder_at <= now() AND g.reminders_sent < $1 FOR UPDATE OF g) \
+         UPDATE alert_groups g SET reminders_sent = due.sent, \
+           next_reminder_at = CASE WHEN due.sent < $1 THEN now() + make_interval(mins => due.minutes) END \
+         FROM due WHERE g.id = due.id RETURNING due.id, due.sent, due.minutes",
+    )
+    .bind(MAX_REMINDERS)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (gid, sent, minutes) in due {
+        let detail = json!({ "count": sent, "max": MAX_REMINDERS, "minutes": minutes });
+        timeline(conn, gid, "reminder", true, None, detail).await?;
+    }
+    Ok(())
+}
+
 // ----------------------------------------------------------------------
 // Lệnh của người dùng
 
@@ -620,7 +685,8 @@ fn bad(message: &str) -> AppError {
     AppError::BadRequest(message.to_owned())
 }
 
-pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Command) -> AppResult<()> {
+/// Chạy lệnh của người dùng. `via`: nguồn thao tác ghi vào timeline (vd. `telegram`); `None` = web.
+pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Command, via: Option<&str>) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     lock(&mut tx).await?;
     let g: CommandTarget = sqlx::query_as(
@@ -707,7 +773,15 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
             if text.is_empty() || text.chars().count() > 2000 {
                 return Err(bad("Ghi chú phải có nội dung và không quá 2000 ký tự."));
             }
-            timeline(&mut tx, group_id, "note", false, Some(actor), json!({ "text": text })).await?;
+            timeline(
+                &mut tx,
+                group_id,
+                "note",
+                false,
+                Some(actor),
+                with_via(json!({ "text": text }), via),
+            )
+            .await?;
             sqlx::query("UPDATE alert_groups SET updated_at = now() WHERE id = $1")
                 .bind(group_id)
                 .execute(&mut *tx)
@@ -721,6 +795,7 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
         "UPDATE alert_groups SET \
            status_before_resolve = CASE WHEN $2 = 'resolved' THEN status END, \
            status = $2, owner_id = $3, snoozed_until = $4, \
+           acked_at = CASE WHEN $2 = 'acknowledged' THEN now() END, \
            resolved_by = CASE WHEN $2 = 'resolved' THEN 'user' END, \
            resolved_at = CASE WHEN $2 = 'resolved' THEN now() END, \
            updated_at = now() \
@@ -732,7 +807,14 @@ pub async fn execute(pool: &PgPool, group_id: Uuid, actor: Uuid, command: Comman
     .bind(until)
     .execute(&mut *tx)
     .await?;
-    timeline(&mut tx, group_id, kind, false, Some(actor), detail).await?;
+    timeline(&mut tx, group_id, kind, false, Some(actor), with_via(detail, via)).await?;
     tx.commit().await?;
     Ok(())
+}
+
+fn with_via(mut detail: Value, via: Option<&str>) -> Value {
+    if let (Some(via), Some(map)) = (via, detail.as_object_mut()) {
+        map.insert("via".to_owned(), json!(via));
+    }
+    detail
 }

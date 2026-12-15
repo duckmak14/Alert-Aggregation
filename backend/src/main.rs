@@ -54,25 +54,37 @@ async fn main() -> anyhow::Result<()> {
         )?)),
         None => None,
     };
-    if config.public_url.is_none() {
-        tracing::warn!("chưa đặt App:PublicUrl: tin Telegram sẽ không có link xem chi tiết");
-    }
     match (&telegram, config.telegram.enabled) {
         (Some(client), true) => {
             messenger::dispatch::spawn(messenger::dispatch::Dispatcher {
                 pool: pool.clone(),
                 telegram: client.clone(),
-                public_url: config.public_url.clone(),
+                actions: config.telegram.actions,
             });
             tracing::info!("đã bật gửi Telegram");
         }
         _ => tracing::info!("gửi Telegram đang tắt (Telegram:Enabled=false)"),
+    }
+    match (&telegram, config.telegram.actions) {
+        (Some(client), true) => {
+            messenger::poll::spawn(messenger::poll::Poller {
+                pool: pool.clone(),
+                telegram: client.clone(),
+            });
+            if !config.telegram.enabled {
+                tracing::warn!(
+                    "Telegram:Actions bật nhưng Telegram:Enabled tắt: nhận thao tác, nhưng tin gốc không có nút"
+                );
+            }
+        }
+        _ => tracing::info!("nút thao tác Telegram đang tắt (Telegram:Actions=false)"),
     }
 
     let state = state::AppState {
         pool,
         jwt: Arc::new(auth::Jwt::new(&config.jwt)),
         telegram,
+        telegram_actions: config.telegram.actions,
     };
 
     let listener = tokio::net::TcpListener::bind(&config.address)

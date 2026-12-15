@@ -54,7 +54,14 @@ type FormState = {
   enabled: boolean;
   /** '' = không gửi Telegram. */
   destinationId: string;
+  /** '' = tắt. */
+  ackTimeoutMinutes: string;
+  /** '' = tắt. */
+  reminderMinutes: string;
 };
+
+/** '' (tắt) ⇄ null. */
+const optionalMinutes = (value: string) => (value.trim() === '' ? null : Number(value));
 
 const EMPTY: FormState = {
   name: '',
@@ -64,6 +71,8 @@ const EMPTY: FormState = {
   reopenWindowMinutes: '60',
   enabled: true,
   destinationId: '',
+  ackTimeoutMinutes: '',
+  reminderMinutes: '',
 };
 
 const chips = (values: string[], empty: string) =>
@@ -113,6 +122,8 @@ export function RouteListView() {
             reopenWindowMinutes: String(row.reopenWindowMinutes),
             enabled: row.enabled,
             destinationId: row.destinationId ?? '',
+            ackTimeoutMinutes: row.ackTimeoutMinutes === null ? '' : String(row.ackTimeoutMinutes),
+            reminderMinutes: row.reminderMinutes === null ? '' : String(row.reminderMinutes),
           }
     );
   };
@@ -129,6 +140,8 @@ export function RouteListView() {
         reopenWindowMinutes: Number(form.reopenWindowMinutes) || 0,
         enabled: form.enabled,
         destinationId: form.destinationId || null,
+        ackTimeoutMinutes: optionalMinutes(form.ackTimeoutMinutes),
+        reminderMinutes: optionalMinutes(form.reminderMinutes),
       });
       setEditing(null);
       mutate();
@@ -302,6 +315,20 @@ export function RouteListView() {
                 </MenuItem>
               ))}
             </TextField>
+            <TextField
+              label="Ack timeout (phút)"
+              type="number"
+              value={form.ackTimeoutMinutes}
+              onChange={(e) => setForm({ ...form, ackTimeoutMinutes: e.target.value })}
+              helperText="Nhóm đã ack mà quá chừng này phút chưa xong thì firing lại và báo lại. Để trống là tắt."
+            />
+            <TextField
+              label="Reminder (phút)"
+              type="number"
+              value={form.reminderMinutes}
+              onChange={(e) => setForm({ ...form, reminderMinutes: e.target.value })}
+              helperText="Nhóm firing chưa ai ack thì nhắc lại mỗi chừng này phút, tối đa 3 lần. Để trống là tắt."
+            />
             {!isDefault && (
               <FormControlLabel
                 control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}
