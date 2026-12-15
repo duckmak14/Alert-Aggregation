@@ -11,6 +11,21 @@ import { enUS as enUSDate, viVN as viVNDate } from '@mui/x-date-pickers/locales'
 // data grid (MUI)
 import { enUS as enUSDataGrid, viVN as viVNDataGrid } from '@mui/x-data-grid/locales';
 
+// MUI X 9 chưa dịch paginationDisplayedRows trong viVN (upstream để comment):
+// bổ sung để thanh phân trang DataGrid vẫn hiện "1–50 trong 120".
+const viVNDataGridPagination = {
+  components: {
+    MuiDataGrid: {
+      defaultProps: {
+        localeText: {
+          paginationDisplayedRows: ({ from, to, count }: { from: number; to: number; count: number }) =>
+            `${from}–${to} trong ${count === -1 ? `hơn ${to}` : count}`,
+        },
+      },
+    },
+  },
+};
+
 // PLEASE REMOVE `LOCAL STORAGE` WHEN YOU CHANGE SETTINGS.
 // ----------------------------------------------------------------------
 
@@ -29,7 +44,7 @@ export const allLangs = [
   {
     label: 'Vietnamese',
     value: 'vi',
-    systemValue: merge(viVNDate, viVNDataGrid, viVNCore),
+    systemValue: merge(viVNDate, viVNDataGrid, viVNDataGridPagination, viVNCore),
     adapterLocale: viVNAdapter,
     icon: 'flagpack:vn',
     numberFormat: {

@@ -1,6 +1,6 @@
 # Plan nâng cấp gói frontend (tụt major)
 
-Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7), Đợt 3 (PR #8), Đợt 4 (PR #9), Đợt 7 (PR #11) đã merge (Đợt 7 làm trước Đợt 5–6 vì không đụng `sections/route`). Đang làm Đợt 8. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
+Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7), Đợt 3 (PR #8), Đợt 4 (PR #9), Đợt 7 (PR #11), Đợt 8 (PR #12) đã merge (Đợt 7 làm trước Đợt 5–6 vì không đụng `sections/route`). Đợt 5 + 6 làm chung một PR trên nhánh `chore/fe-upgrade-5-mui`. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
 
 Nhánh này đã làm sẵn bước nhỏ: Dockerfile chạy `node:26-alpine` (Node 26 là Active LTS từ 10/2026) và `engines.node` là `>=24`.
 
@@ -77,7 +77,7 @@ Hai điểm cần xử lý bất kể có nâng gói hay không:
 - **Kết quả (2026-12-15):** không cần sửa mã. App không gọi `t()`, `Trans` hay SSR helper; `fallbackLng: 'en'` đã khai rõ, file ngôn ngữ không có chuỗi rỗng (v27 đổi mặc định `returnEmptyString`). **Lỗi có sẵn (không do nâng cấp):** nút đổi ngôn ngữ không có tác dụng — trên cả i18next 24 (main) lẫn 27, chọn English không ghi `i18nextLng` vào localStorage và DataGrid vẫn tiếng Việt. Nghi `init()` không chạy phía client vì `app/layout.tsx` (server component) chỉ import side-effect `src/locales/i18n` (`'use client'`) — chưa xác minh, tách việc riêng.
 
 ### Đợt 5: MUI core (`@mui/material` 6→9, `@mui/lab`, `@mui/material-nextjs` 7→9)
-- Làm từng major (6→7→8→9), mỗi major là một commit đã build xanh, dùng codemod `npx @mui/codemod`.
+- Làm từng major, mỗi major là một commit đã build xanh, dùng codemod `npx @mui/codemod`. *(Đính chính 2026-12-15: MUI không có v8, đánh số nhảy 7 → 9 để khớp MUI X, nên chỉ có 2 bước 6→7→9.)*
 - Breaking chính đã biết (v7):
   - Package `exports` chặn deep import (Đợt 0 đã xử lý).
   - `Grid2` đổi tên thành `Grid`; `Grid` cũ thành `GridLegacy`. 3 file đang import `@mui/material/Grid2`: alert-details, overview, route-list.
@@ -86,6 +86,14 @@ Hai điểm cần xử lý bất kể có nâng gói hay không:
 - v8, v9: *(cần đọc migration guide; chưa đối chiếu)*. Kiểm thêm: theme `components` override (khoảng 42 file trong `theme/overrides`), `createTheme` gọi 2 lần ở `theme/index.tsx`, và `AppRouterCacheProvider` (đường import `v16-appRouter` có thể đổi).
 - Màn ảnh hưởng: **mọi màn**. Ưu tiên test tay login, overview (Grid), alerts, alerts/[id], integrations, routes (form, `InputProps`, LoadingButton), nav dọc (`PaperProps`).
 - Phụ thuộc: **sau khi nhánh Shadow merge**, vì có sửa `sections/route`.
+- **Kết quả (2026-12-15):** `@mui/material` và `@mui/material-nextjs` 6/7 → 9.6.0, gỡ `@mui/lab`. Commit 6→7: `Grid2` → `Grid`, `LoadingButton` → `Button loading` (5 view), bỏ override `loading-button`, bọc `Number()` cho `theme.shape.borderRadius` (v7 có kiểu `number | string`). Commit 7→9: chạy codemod `deprecations/all` và `v9.0.0/system-props`, rồi sửa tay chỗ codemod sinh sai hoặc bỏ sót. Cụ thể:
+  - Gộp `sx` thành mảng nhưng dùng sai biến `other.sx`.
+  - `Iconify` phải khai riêng `width`.
+  - `slotProps` của login, `rhf-select`, `rhf-autocomplete`, `default-props`.
+  - `TablePagination` `back/nextIconButtonProps` → `slotProps.actions`.
+  - Override `paragraph` của Typography bị bỏ.
+
+  Lỗi chạy chỉ thấy trên trình duyệt: v9 bắt `MenuItem` phải nằm trong `Menu`/`MenuList`, nên bọc `MenuList` trong `language-popover` và `account-popover`. `AppRouterCacheProvider` (`v16-appRouter`) giữ nguyên.
 
 ### Đợt 6: MUI X + date-fns (`@mui/x-data-grid` 7→9, `@mui/x-date-pickers` 6→9, `date-fns` 2→4)
 - Gộp chung vì `AdapterDateFns` phải khớp major date-fns, và X v8+ yêu cầu peer `@mui/material` ≥ 7, nên phải làm sau Đợt 5.
@@ -94,6 +102,9 @@ Hai điểm cần xử lý bất kể có nâng gói hay không:
   - DataGrid v8: `rowSelectionModel` đổi sang dạng `{ type, ids }`, đổi một số API toolbar/slot và đường import locale *(cần xác minh v9)*.
   - date-fns 3: chỉ còn named export, `date-fns/locale` vẫn dùng được, kiểu chặt hơn. v4 thêm hỗ trợ time zone, hầu như không phá API v3.
 - Màn ảnh hưởng: alerts, integrations, routes, snapshots (bảng: phân trang, sort, locale vi), mọi chỗ định dạng thời gian (`format-time.ts`: tương đối, tuyệt đối, locale `vi`). Picker không có màn nào dùng, chỉ cần build qua.
+- **Kết quả (2026-12-15):** gộp vào cùng PR với Đợt 5. Lý do: `@mui/x-data-grid` 7 khai peer `@mui/material` tối đa ^7, và khi chạy thật với material 9 thì rò prop `backIconButtonProps` ra DOM. Nâng `@mui/x-data-grid` và `@mui/x-date-pickers` lên 9.19.0, `date-fns` lên 4.4.0. Code không phải sửa: `AdapterDateFns`, locale, `format-time` và props của DataGrid đều qua `tsc`.
+  - Sửa theme: `dayOfWeekFormatter` của picker nay nhận `Date` chứ không còn nhận chuỗi, nên bỏ override để dùng mặc định có bản địa hoá. Bỏ slot `baseFormControl` vì DataGrid v8 đã xoá slot này.
+  - Locale `viVN` của DataGrid 9 chưa dịch `paginationDisplayedRows` (upstream để comment). Đã bổ sung trong `config-lang.ts` để vẫn hiện "x–y trong n".
 
 ### Đợt 7: Gói lẻ còn lại
 - `framer-motion` 11→15: gói được đổi tên thành `motion` (`import { m, LazyMotion } from 'motion/react'`), API `m`/`LazyMotion`/`domMax` giữ nguyên. Ảnh hưởng: layout (popover, splash, scroll progress), các màn error/403/404/500.
