@@ -195,16 +195,24 @@ pub fn content_hash(text: &str) -> String {
 /// Việc cần làm với Telegram cho một nhóm, theo thứ tự.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
-    SendRoot,
+    /// `up_to`: sự kiện loud cuối cùng đã có trước tin gốc — tin gốc thể hiện trạng thái hiện tại nên không reply chúng.
+    SendRoot {
+        up_to: Option<i64>,
+    },
     EditRoot,
-    Reply { text: String, up_to: i64 },
+    Reply {
+        text: String,
+        up_to: i64,
+    },
 }
 
 pub fn plan(has_root: bool, new_hash: &str, sent_hash: Option<&str>, replies: Vec<(String, i64)>) -> Vec<Action> {
-    let mut actions = Vec::new();
     if !has_root {
-        actions.push(Action::SendRoot);
-    } else if sent_hash != Some(new_hash) {
+        let up_to = replies.last().map(|(_, id)| *id);
+        return vec![Action::SendRoot { up_to }];
+    }
+    let mut actions = Vec::new();
+    if sent_hash != Some(new_hash) {
         actions.push(Action::EditRoot);
     }
     actions.extend(replies.into_iter().map(|(text, up_to)| Action::Reply { text, up_to }));
@@ -332,7 +340,13 @@ mod tests {
     #[test]
     fn plan_actions() {
         let r = vec![("x".to_owned(), 7)];
-        assert_eq!(plan(false, "h", None, vec![]), vec![Action::SendRoot]);
+        assert_eq!(plan(false, "h", None, vec![]), vec![Action::SendRoot { up_to: None }]);
+        // Tin gốc mới đã thể hiện trạng thái hiện tại: không reply các sự kiện trước nó (vd. severity_raised
+        // ghi cùng transaction tạo nhóm), chỉ đưa con trỏ tới sự kiện cuối.
+        assert_eq!(
+            plan(false, "h", None, vec![("a".to_owned(), 3), ("b".to_owned(), 5)]),
+            vec![Action::SendRoot { up_to: Some(5) }]
+        );
         assert_eq!(plan(true, "h", Some("h"), vec![]), vec![]);
         assert_eq!(
             plan(true, "h2", Some("h"), r),
