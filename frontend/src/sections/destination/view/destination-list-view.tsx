@@ -12,7 +12,6 @@ import TextField from '@mui/material/TextField';
 import Container from '@mui/material/Container';
 import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
-import LoadingButton from '@mui/lab/LoadingButton';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -242,9 +241,9 @@ export function DestinationListView() {
           <Button color="inherit" variant="outlined" onClick={() => setEditing(null)}>
             Huỷ
           </Button>
-          <LoadingButton variant="contained" loading={saving} disabled={!formValid} onClick={save}>
+          <Button variant="contained" loading={saving} disabled={!formValid} onClick={save}>
             Lưu
-          </LoadingButton>
+          </Button>
         </DialogActions>
       </Dialog>
 

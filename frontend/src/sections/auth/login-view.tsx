@@ -7,9 +7,9 @@ import { zodResolver } from '@hookform/resolvers/zod';
 
 import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
+import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
-import LoadingButton from '@mui/lab/LoadingButton';
 import InputAdornment from '@mui/material/InputAdornment';
 
 import { useBoolean } from 'src/hooks/use-boolean';
@@ -86,7 +86,7 @@ export function LoginView() {
               }}
             />
 
-            <LoadingButton
+            <Button
               fullWidth
               color="inherit"
               size="large"
@@ -95,7 +95,7 @@ export function LoginView() {
               loading={isSubmitting}
             >
               Đăng nhập
-            </LoadingButton>
+            </Button>
           </Stack>
         </FormProvider>
       </AuthClassicLayout>

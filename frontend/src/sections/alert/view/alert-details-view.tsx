@@ -7,7 +7,7 @@ import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
 import Menu from '@mui/material/Menu';
-import Grid from '@mui/material/Grid2';
+import Grid from '@mui/material/Grid';
 import Stack from '@mui/material/Stack';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -17,7 +17,6 @@ import TextField from '@mui/material/TextField';
 import Container from '@mui/material/Container';
 import CardHeader from '@mui/material/CardHeader';
 import Typography from '@mui/material/Typography';
-import LoadingButton from '@mui/lab/LoadingButton';
 
 import { paths } from 'src/routes/paths';
 
@@ -97,7 +96,7 @@ export function AlertDetailsView({ id }: { id: string }) {
 
   const open = group.status !== 'resolved';
   const action = (command: GroupCommand, label: string, iconName: string, color: 'primary' | 'inherit' = 'inherit') => (
-    <LoadingButton
+    <Button
       key={command}
       size="small"
       variant={color === 'primary' ? 'contained' : 'outlined'}
@@ -108,7 +107,7 @@ export function AlertDetailsView({ id }: { id: string }) {
       onClick={() => run(command)}
     >
       {label}
-    </LoadingButton>
+    </Button>
   );
 
   return (
@@ -246,14 +245,14 @@ export function AlertDetailsView({ id }: { id: string }) {
                   if (e.key === 'Enter' && note.trim()) run('notes', { text: note });
                 }}
               />
-              <LoadingButton
+              <Button
                 variant="contained"
                 loading={busy === 'notes'}
                 disabled={!note.trim()}
                 onClick={() => run('notes', { text: note })}
               >
                 Gửi
-              </LoadingButton>
+              </Button>
             </Stack>
             <Stack spacing={2} sx={{ p: 2.5 }}>
               {group.timeline.map((entry) => (

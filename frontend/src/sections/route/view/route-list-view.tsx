@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
-import Grid from '@mui/material/Grid2';
+import Grid from '@mui/material/Grid';
 import Stack from '@mui/material/Stack';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -15,7 +15,6 @@ import Container from '@mui/material/Container';
 import IconButton from '@mui/material/IconButton';
 import CardHeader from '@mui/material/CardHeader';
 import Typography from '@mui/material/Typography';
-import LoadingButton from '@mui/lab/LoadingButton';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -304,9 +303,9 @@ export function RouteListView() {
           <Button color="inherit" variant="outlined" onClick={() => setEditing(null)}>
             Huỷ
           </Button>
-          <LoadingButton variant="contained" loading={saving} disabled={!form.name.trim()} onClick={save}>
+          <Button variant="contained" loading={saving} disabled={!form.name.trim()} onClick={save}>
             Lưu
-          </LoadingButton>
+          </Button>
         </DialogActions>
       </Dialog>
 
