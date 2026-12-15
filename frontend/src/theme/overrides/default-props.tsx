@@ -107,11 +107,14 @@ export function defaultProps(theme: Theme) {
     },
     MuiCardHeader: {
       defaultProps: {
-        titleTypographyProps: { variant: 'h6' },
-        subheaderTypographyProps: {
-          variant: 'body2',
-          marginTop: theme.spacing(0.5),
-        },
+        slotProps: {
+          title: { variant: 'h6' },
+
+          subheader: {
+            variant: 'body2',
+            sx: { mt: 0.5 },
+          }
+        }
       },
     },
     MuiChip: {
@@ -136,12 +139,15 @@ export function defaultProps(theme: Theme) {
     },
     MuiListItemText: {
       defaultProps: {
-        primaryTypographyProps: {
-          typography: 'subtitle2',
-        },
-        secondaryTypographyProps: {
-          component: 'span',
-        },
+        slotProps: {
+          primary: {
+            sx: { typography: 'subtitle2' },
+          },
+
+          secondary: {
+            component: 'span',
+          }
+        }
       },
     },
     MuiPaper: {
@@ -180,11 +186,11 @@ export function defaultProps(theme: Theme) {
     },
     MuiTablePagination: {
       defaultProps: {
-        backIconButtonProps: {
-          size: 'small',
-        },
-        nextIconButtonProps: {
-          size: 'small',
+        slotProps: {
+          actions: {
+            previousButton: { size: 'small' },
+            nextButton: { size: 'small' },
+          },
         },
       },
     },
@@ -298,10 +304,7 @@ export function defaultProps(theme: Theme) {
           },
           baseTextField: {
             variant: 'outlined',
-            InputLabelProps: { shrink: true },
-          },
-          baseFormControl: {
-            variant: 'outlined',
+            slotProps: { inputLabel: { shrink: true } },
           },
           baseSelect: {
             variant: 'outlined',

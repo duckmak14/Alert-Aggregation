@@ -5,6 +5,7 @@ import Avatar from '@mui/material/Avatar';
 import Divider from '@mui/material/Divider';
 import { alpha } from '@mui/material/styles';
 import MenuItem from '@mui/material/MenuItem';
+import MenuList from '@mui/material/MenuList';
 import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
 
@@ -72,12 +73,14 @@ export default function AccountPopover() {
 
         <Divider sx={{ borderStyle: 'dashed' }} />
 
-        <MenuItem
-          onClick={handleLogout}
-          sx={{ m: 1, fontWeight: 'fontWeightBold', color: 'error.main' }}
-        >
-          Đăng xuất
-        </MenuItem>
+        <MenuList>
+          <MenuItem
+            onClick={handleLogout}
+            sx={{ m: 1, fontWeight: 'fontWeightBold', color: 'error.main' }}
+          >
+            Đăng xuất
+          </MenuItem>
+        </MenuList>
       </CustomPopover>
     </>
   );

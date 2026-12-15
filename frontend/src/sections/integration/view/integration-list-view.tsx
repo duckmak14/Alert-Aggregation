@@ -14,7 +14,6 @@ import TextField from '@mui/material/TextField';
 import Container from '@mui/material/Container';
 import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
-import LoadingButton from '@mui/lab/LoadingButton';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -281,9 +280,9 @@ export function IntegrationListView() {
           <Button color="inherit" variant="outlined" onClick={() => setEditing(null)}>
             Huỷ
           </Button>
-          <LoadingButton variant="contained" loading={saving} disabled={!form.name.trim()} onClick={save}>
+          <Button variant="contained" loading={saving} disabled={!form.name.trim()} onClick={save}>
             Lưu
-          </LoadingButton>
+          </Button>
         </DialogActions>
       </Dialog>
 
@@ -348,24 +347,28 @@ function TokenDialog({ token, onClose }: { token: { name: string; token: string 
         <TextField
           fullWidth
           value={token?.token ?? ''}
-          InputProps={{
-            readOnly: true,
-            endAdornment: (
-              <IconButton
-                onClick={() => {
-                  copy(token?.token ?? '');
-                  enqueueSnackbar('Đã chép token');
-                }}
-              >
-                <Iconify icon="solar:copy-bold" />
-              </IconButton>
-            ),
+          slotProps={{
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <IconButton
+                  onClick={() => {
+                    copy(token?.token ?? '');
+                    enqueueSnackbar('Đã chép token');
+                  }}
+                >
+                  <Iconify icon="solar:copy-bold" />
+                </IconButton>
+              ),
+            }
           }}
         />
         <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>
           Cấu hình Alertmanager
         </Typography>
-        <TextField fullWidth multiline value={config} InputProps={{ readOnly: true, sx: { fontFamily: 'monospace', fontSize: 13 } }} />
+        <TextField fullWidth multiline value={config} slotProps={{
+          input: { readOnly: true, sx: { fontFamily: 'monospace', fontSize: 13 } }
+        }} />
         <Typography variant="caption" component="div" sx={{ mt: 1, color: 'text.secondary' }}>
           Heartbeat: thêm một route trong Alertmanager gửi alert <b>Watchdog</b> tới receiver này (repeat_interval 1m).
         </Typography>

@@ -7,7 +7,7 @@ import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
 import Menu from '@mui/material/Menu';
-import Grid from '@mui/material/Grid2';
+import Grid from '@mui/material/Grid';
 import Stack from '@mui/material/Stack';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -17,7 +17,6 @@ import TextField from '@mui/material/TextField';
 import Container from '@mui/material/Container';
 import CardHeader from '@mui/material/CardHeader';
 import Typography from '@mui/material/Typography';
-import LoadingButton from '@mui/lab/LoadingButton';
 
 import { paths } from 'src/routes/paths';
 
@@ -97,7 +96,7 @@ export function AlertDetailsView({ id }: { id: string }) {
 
   const open = group.status !== 'resolved';
   const action = (command: GroupCommand, label: string, iconName: string, color: 'primary' | 'inherit' = 'inherit') => (
-    <LoadingButton
+    <Button
       key={command}
       size="small"
       variant={color === 'primary' ? 'contained' : 'outlined'}
@@ -108,7 +107,7 @@ export function AlertDetailsView({ id }: { id: string }) {
       onClick={() => run(command)}
     >
       {label}
-    </LoadingButton>
+    </Button>
   );
 
   return (
@@ -124,9 +123,18 @@ export function AlertDetailsView({ id }: { id: string }) {
       />
 
       <Card sx={{ p: 2.5, mb: 3 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between">
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{
+          justifyContent: "space-between"
+        }}>
           <Stack spacing={1.5}>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Stack
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{
+                alignItems: "center",
+                flexWrap: "wrap"
+              }}>
               <StatusLabel status={group.status} />
               <SeverityLabel severity={group.severity} />
               {group.reopenCount > 0 && <Label color="secondary">Mở lại {group.reopenCount} lần</Label>}
@@ -150,14 +158,23 @@ export function AlertDetailsView({ id }: { id: string }) {
                 </>
               )}
             </Typography>
-            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+            <Stack direction="row" spacing={0.5} useFlexGap sx={{
+              flexWrap: "wrap"
+            }}>
               {Object.entries(group.groupKey).map(([k, v]) => (
                 <Chip key={k} size="small" label={`${k}=${v || '""'}`} />
               ))}
             </Stack>
           </Stack>
 
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="flex-start">
+          <Stack
+            direction="row"
+            spacing={1}
+            useFlexGap
+            sx={{
+              flexWrap: "wrap",
+              alignItems: "flex-start"
+            }}>
             {open && group.status !== 'acknowledged' && action('ack', 'Acknowledge', 'solar:hand-shake-bold', 'primary')}
             {group.status === 'acknowledged' && group.ownerId !== user?.id && action('ack', 'Nhận thay', 'solar:user-hand-up-bold')}
             {group.status === 'acknowledged' && action('unack', 'Bỏ ack', 'solar:undo-left-bold')}
@@ -213,7 +230,9 @@ export function AlertDetailsView({ id }: { id: string }) {
               <Stack spacing={1.5} sx={{ p: 2.5 }}>
                 {group.messages.map((m, index) => (
                   <Stack key={m.destinationId ?? `deleted-${index}`} spacing={0.5}>
-                    <Stack direction="row" spacing={1} alignItems="center">
+                    <Stack direction="row" spacing={1} sx={{
+                      alignItems: "center"
+                    }}>
                       <Typography variant="subtitle2">{m.destinationName ?? 'Destination đã xoá'}</Typography>
                       <Label color={MESSAGE_STATE[m.state].color}>{MESSAGE_STATE[m.state].text}</Label>
                     </Stack>
@@ -246,14 +265,14 @@ export function AlertDetailsView({ id }: { id: string }) {
                   if (e.key === 'Enter' && note.trim()) run('notes', { text: note });
                 }}
               />
-              <LoadingButton
+              <Button
                 variant="contained"
                 loading={busy === 'notes'}
                 disabled={!note.trim()}
                 onClick={() => run('notes', { text: note })}
               >
                 Gửi
-              </LoadingButton>
+              </Button>
             </Stack>
             <Stack spacing={2} sx={{ p: 2.5 }}>
               {group.timeline.map((entry) => (
@@ -297,10 +316,11 @@ function AlertRow({ alert }: { alert: Alert }) {
       <Stack
         direction="row"
         spacing={1}
-        alignItems="center"
-        sx={{ cursor: 'pointer' }}
         onClick={() => setExpanded((v) => !v)}
-      >
+        sx={{
+          alignItems: "center",
+          cursor: 'pointer'
+        }}>
         <Label color={alert.status === 'firing' ? 'error' : 'success'}>{alert.status}</Label>
         <Stack sx={{ minWidth: 0, flexGrow: 1 }}>
           <Typography variant="subtitle2" noWrap>
@@ -330,7 +350,14 @@ function AlertRow({ alert }: { alert: Alert }) {
       )}
 
       <Collapse in={expanded} unmountOnExit>
-        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
+        <Stack
+          direction="row"
+          spacing={0.5}
+          useFlexGap
+          sx={{
+            flexWrap: "wrap",
+            mt: 1.5
+          }}>
           {Object.entries(alert.labels).map(([k, v]) => (
             <Chip key={k} size="small" variant="outlined" label={`${k}=${v}`} />
           ))}

@@ -12,7 +12,6 @@ import TextField from '@mui/material/TextField';
 import Container from '@mui/material/Container';
 import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
-import LoadingButton from '@mui/lab/LoadingButton';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -120,7 +119,9 @@ export function DestinationListView() {
       headerName: 'Destination',
       width: 220,
       renderCell: ({ row }) => (
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} sx={{
+          alignItems: "center"
+        }}>
           <span>{row.name}</span>
           {!row.enabled && <Label>tắt</Label>}
         </Stack>
@@ -222,7 +223,9 @@ export function DestinationListView() {
               onChange={(e) => setForm({ ...form, chatId: e.target.value })}
               error={!!form.chatId && !isInteger(form.chatId)}
               helperText="ID của group / channel, thường có dạng -100xxxxxxxxxx. Bot phải là thành viên của chat."
-              InputProps={{ sx: { fontFamily: 'monospace' } }}
+              slotProps={{
+                input: { sx: { fontFamily: 'monospace' } }
+              }}
             />
             <TextField
               label="Topic ID (tuỳ chọn)"
@@ -230,7 +233,9 @@ export function DestinationListView() {
               onChange={(e) => setForm({ ...form, messageThreadId: e.target.value })}
               error={!!form.messageThreadId && !isInteger(form.messageThreadId)}
               helperText="message_thread_id của topic trong supergroup bật Topics. Để trống nếu gửi vào chat chung."
-              InputProps={{ sx: { fontFamily: 'monospace' } }}
+              slotProps={{
+                input: { sx: { fontFamily: 'monospace' } }
+              }}
             />
             <FormControlLabel
               control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}
@@ -242,9 +247,9 @@ export function DestinationListView() {
           <Button color="inherit" variant="outlined" onClick={() => setEditing(null)}>
             Huỷ
           </Button>
-          <LoadingButton variant="contained" loading={saving} disabled={!formValid} onClick={save}>
+          <Button variant="contained" loading={saving} disabled={!formValid} onClick={save}>
             Lưu
-          </LoadingButton>
+          </Button>
         </DialogActions>
       </Dialog>
 

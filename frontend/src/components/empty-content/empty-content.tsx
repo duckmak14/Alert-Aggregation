@@ -24,21 +24,20 @@ export default function EmptyContent({
 }: EmptyContentProps) {
   return (
     <Stack
-      flexGrow={1}
-      alignItems="center"
-      justifyContent="center"
-      sx={{
+      {...other}
+      sx={[{
+        flexGrow: 1,
+        alignItems: "center",
+        justifyContent: "center",
         px: 3,
         height: 1,
+
         ...(filled && {
           borderRadius: 2,
           bgcolor: (theme) => alpha(theme.palette.grey[500], 0.04),
           border: (theme) => `dashed 1px ${alpha(theme.palette.grey[500], 0.08)}`,
         }),
-        ...sx,
-      }}
-      {...other}
-    >
+      }, ...(Array.isArray(sx) ? sx : [sx])]}>
       <Box
         component="img"
         alt="empty content"

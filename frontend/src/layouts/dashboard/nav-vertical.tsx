@@ -57,7 +57,9 @@ export default function NavVertical({ openNav, onCloseNav }: Props) {
           {renderContent}
         </Stack>
       ) : (
-        <Drawer open={openNav} onClose={onCloseNav} PaperProps={{ sx: { width: NAV.W_VERTICAL } }}>
+        <Drawer open={openNav} onClose={onCloseNav} slotProps={{
+          paper: { sx: { width: NAV.W_VERTICAL } }
+        }}>
           {renderContent}
         </Drawer>
       )}

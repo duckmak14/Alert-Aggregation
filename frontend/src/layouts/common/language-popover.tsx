@@ -2,6 +2,7 @@ import { m } from 'motion/react';
 import { useCallback } from 'react';
 
 import MenuItem from '@mui/material/MenuItem';
+import MenuList from '@mui/material/MenuList';
 import IconButton from '@mui/material/IconButton';
 
 import { useLocales, useTranslate } from 'src/locales';
@@ -47,17 +48,19 @@ export default function LanguagePopover() {
       </IconButton>
 
       <CustomPopover open={popover.open} onClose={popover.onClose} sx={{ width: 160 }}>
-        {allLangs.map((option) => (
-          <MenuItem
-            key={option.value}
-            selected={option.value === currentLang.value}
-            onClick={() => handleChangeLang(option.value)}
-          >
-            <Iconify icon={option.icon} sx={{ borderRadius: 0.65, width: 28 }} />
+        <MenuList>
+          {allLangs.map((option) => (
+            <MenuItem
+              key={option.value}
+              selected={option.value === currentLang.value}
+              onClick={() => handleChangeLang(option.value)}
+            >
+              <Iconify icon={option.icon} sx={{ borderRadius: 0.65, width: 28 }} />
 
-            {option.label}
-          </MenuItem>
-        ))}
+              {option.label}
+            </MenuItem>
+          ))}
+        </MenuList>
       </CustomPopover>
     </>
   );

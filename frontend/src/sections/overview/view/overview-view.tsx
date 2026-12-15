@@ -1,7 +1,7 @@
 'use client';
 
 import Card from '@mui/material/Card';
-import Grid from '@mui/material/Grid2';
+import Grid from '@mui/material/Grid';
 import Stack from '@mui/material/Stack';
 import Divider from '@mui/material/Divider';
 import Container from '@mui/material/Container';
@@ -53,7 +53,12 @@ export function OverviewView() {
               href={paths.dashboard.alerts.root}
               sx={{ p: 3, display: 'block', textDecoration: 'none', color: 'inherit' }}
             >
-              <Stack direction="row" alignItems="center" justifyContent="space-between">
+              <Stack
+                direction="row"
+                sx={{
+                  alignItems: "center",
+                  justifyContent: "space-between"
+                }}>
                 <Stack spacing={1}>
                   <Typography variant="subtitle2" sx={{ color: 'text.secondary' }}>
                     {stat.title}
@@ -72,7 +77,15 @@ export function OverviewView() {
             {summary?.byIntegration.length ? (
               <Stack divider={<Divider />} sx={{ mt: 2 }}>
                 {summary.byIntegration.map((i) => (
-                  <Stack key={i.id} direction="row" alignItems="center" spacing={2} sx={{ px: 3, py: 1.5 }}>
+                  <Stack
+                    key={i.id}
+                    direction="row"
+                    spacing={2}
+                    sx={{
+                      alignItems: "center",
+                      px: 3,
+                      py: 1.5
+                    }}>
                     <Stack sx={{ flexGrow: 1, minWidth: 0 }}>
                       <Typography variant="subtitle2" noWrap>
                         {i.name}
@@ -101,7 +114,9 @@ export function OverviewView() {
               <Stack spacing={2} sx={{ p: 3 }}>
                 {summary.topAlertnames.map((t) => (
                   <Stack key={t.name} spacing={0.5}>
-                    <Stack direction="row" justifyContent="space-between">
+                    <Stack direction="row" sx={{
+                      justifyContent: "space-between"
+                    }}>
                       <Typography variant="body2" noWrap>
                         {t.name}
                       </Typography>
