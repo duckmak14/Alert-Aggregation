@@ -80,6 +80,7 @@ struct GroupRow {
     firing_count: i32,
     route_name: Option<String>,
     owner_name: Option<String>,
+    resolver_name: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -162,7 +163,9 @@ impl From<TgError> for Failure {
 async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     let Some(group): Option<GroupRow> = sqlx::query_as(
         "SELECT g.number, g.title, g.status, g.severity, g.resolved_by, g.snoozed_until, g.firing_count, \
-                r.name AS route_name, u.display_name AS owner_name \
+                r.name AS route_name, u.display_name AS owner_name, \
+                (SELECT ru.display_name FROM timeline_entries t JOIN users ru ON ru.id = t.actor_id \
+                 WHERE t.alert_group_id = g.id AND t.kind = 'resolved' ORDER BY t.id DESC LIMIT 1) AS resolver_name \
          FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id \
          WHERE g.id = $1",
     )
@@ -200,6 +203,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         firing_count: group.firing_count,
         route_name: group.route_name,
         owner_name: group.owner_name,
+        resolver_name: group.resolver_name,
     };
     let alerts: Vec<AlertView> = alerts
         .into_iter()

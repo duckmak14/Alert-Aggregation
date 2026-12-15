@@ -159,10 +159,30 @@ export function RouteListView() {
       width: 80,
       renderCell: ({ row }) => (row.isDefault ? 'cuối' : row.position),
     },
+    // Cột thao tác đứng đầu: bảng rộng hơn màn hình vẫn thấy nút sửa / xoá mà không cần cuộn ngang.
+    {
+      field: 'actions',
+      headerName: '',
+      width: 96,
+      sortable: false,
+      renderCell: ({ row }) =>
+        isAdmin && (
+          <Stack direction="row">
+            <IconButton aria-label={`Sửa Route ${row.name}`} onClick={() => openForm(row)}>
+              <Iconify icon="solar:pen-bold" />
+            </IconButton>
+            {!row.isDefault && (
+              <IconButton aria-label={`Xoá Route ${row.name}`} color="error" onClick={() => setRemoving(row)}>
+                <Iconify icon="solar:trash-bin-trash-bold" />
+              </IconButton>
+            )}
+          </Stack>
+        ),
+    },
     {
       field: 'name',
       headerName: 'Route',
-      width: 200,
+      width: 180,
       renderCell: ({ row }) => (
         <Stack direction="row" spacing={1} sx={{
           alignItems: "center"
@@ -177,41 +197,22 @@ export function RouteListView() {
       field: 'matchers',
       headerName: 'Matchers',
       flex: 1,
-      minWidth: 220,
+      minWidth: 200,
       renderCell: ({ row }) => chips(row.matchers, 'mọi alert'),
     },
     {
       field: 'groupBy',
       headerName: 'Group key',
-      width: 220,
+      width: 180,
       renderCell: ({ row }) => chips(row.groupBy, 'một nhóm duy nhất'),
     },
-    { field: 'reopenWindowMinutes', headerName: 'Reopen (phút)', width: 120, type: 'number' },
-    { field: 'openGroups', headerName: 'Nhóm mở', width: 100, type: 'number' },
+    { field: 'reopenWindowMinutes', headerName: 'Reopen (phút)', width: 110, type: 'number' },
+    { field: 'openGroups', headerName: 'Nhóm mở', width: 90, type: 'number' },
     {
       field: 'destinationId',
       headerName: 'Telegram',
       width: 160,
       renderCell: ({ row }) => destinationName(row.destinationId) ?? '—',
-    },
-    {
-      field: 'actions',
-      headerName: '',
-      width: 100,
-      sortable: false,
-      renderCell: ({ row }) =>
-        isAdmin && (
-          <Stack direction="row">
-            <IconButton onClick={() => openForm(row)}>
-              <Iconify icon="solar:pen-bold" />
-            </IconButton>
-            {!row.isDefault && (
-              <IconButton color="error" onClick={() => setRemoving(row)}>
-                <Iconify icon="solar:trash-bin-trash-bold" />
-              </IconButton>
-            )}
-          </Stack>
-        ),
     },
   ];
 
