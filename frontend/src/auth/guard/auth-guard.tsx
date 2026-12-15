@@ -8,11 +8,11 @@ import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 
 import { paths } from 'src/routes/paths';
-
-import { ChangePasswordForm } from 'src/sections/auth/change-password-form';
 import { useRouter, usePathname } from 'src/routes/hooks';
 
 import { SplashScreen } from 'src/components/loading-screen';
+
+import { ChangePasswordForm } from 'src/sections/auth/change-password-form';
 
 import { useAuthContext } from '../hooks';
 
