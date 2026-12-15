@@ -226,19 +226,21 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         }
         called = true;
         match action {
-            Action::SendRoot => {
+            Action::SendRoot { up_to } => {
                 let id = d
                     .telegram
                     .send_message(row.chat_id, row.message_thread_id, &text, None)
                     .await?;
                 message_id = Some(id);
                 sqlx::query(
-                    "UPDATE group_messages SET message_id = $2, rendered_hash = $3, sent_at = now(), updated_at = now() \
+                    "UPDATE group_messages SET message_id = $2, rendered_hash = $3, sent_at = now(), updated_at = now(), \
+                       last_timeline_id_sent = GREATEST(last_timeline_id_sent, COALESCE($4, 0)) \
                      WHERE id = $1",
                 )
                 .bind(row.id)
                 .bind(id)
                 .bind(&hash)
+                .bind(up_to)
                 .execute(&d.pool)
                 .await?;
             }
