@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 
 import { paths } from 'src/routes/paths';
 
+import { useAuthContext } from 'src/auth/hooks';
+
 import Iconify from 'src/components/iconify';
 
 // ----------------------------------------------------------------------
@@ -9,6 +11,9 @@ import Iconify from 'src/components/iconify';
 const icon = (name: string) => <Iconify icon={name} width={24} />;
 
 export function useNavData() {
+  const { user } = useAuthContext();
+  const isAdmin = !!user?.roles?.includes('Admin');
+
   return useMemo(
     () => [
       {
@@ -49,9 +54,19 @@ export function useNavData() {
             path: paths.dashboard.snapshots,
             icon: icon('solar:inbox-in-bold-duotone'),
           },
+          // Chỉ Admin quản lý tài khoản (backend cũng chặn API).
+          ...(isAdmin
+            ? [
+                {
+                  title: 'Người dùng',
+                  path: paths.dashboard.users,
+                  icon: icon('solar:users-group-rounded-bold-duotone'),
+                },
+              ]
+            : []),
         ],
       },
     ],
-    []
+    [isAdmin]
   );
 }

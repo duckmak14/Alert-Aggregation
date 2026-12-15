@@ -1,6 +1,7 @@
 //! POST /api/auth/login, GET /api/auth/me, POST / DELETE /api/me/telegram-link.
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, SessionUser};
 use crate::error::{AppError, AppResult};
+use crate::routes::users;
 use crate::state::AppState;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -24,6 +25,8 @@ struct UserRecord {
     password_hash: String,
     roles: Vec<String>,
     telegram_linked: bool,
+    disabled: bool,
+    must_change_password: bool,
 }
 
 #[derive(Serialize)]
@@ -34,6 +37,8 @@ pub struct UserDto {
     display_name: String,
     roles: Vec<String>,
     telegram_linked: bool,
+    /// Đang dùng mật khẩu tạm: web chuyển thẳng tới màn đổi mật khẩu.
+    must_change_password: bool,
 }
 
 impl From<UserRecord> for UserDto {
@@ -44,6 +49,7 @@ impl From<UserRecord> for UserDto {
             display_name: u.display_name,
             roles: u.roles,
             telegram_linked: u.telegram_linked,
+            must_change_password: u.must_change_password,
         }
     }
 }
@@ -56,8 +62,9 @@ pub struct LoginResponse {
 }
 
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
-const SELECT_USER: &str =
-    "SELECT id, email, display_name, password_hash, roles, telegram_user_id IS NOT NULL AS telegram_linked FROM users";
+const SELECT_USER: &str = "SELECT id, email, display_name, password_hash, roles, \
+     telegram_user_id IS NOT NULL AS telegram_linked, disabled_at IS NOT NULL AS disabled, must_change_password \
+     FROM users";
 
 pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) -> AppResult<Json<LoginResponse>> {
     let invalid = || AppError::Unauthorized("Email hoặc mật khẩu không đúng.".to_owned());
@@ -76,6 +83,14 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>
     if !ok {
         return Err(invalid());
     }
+    // Báo khoá chỉ sau khi mật khẩu đúng: người không biết mật khẩu không dò được tài khoản nào bị khoá.
+    if user.disabled {
+        return Err(AppError::Unauthorized("Tài khoản đã bị khoá.".to_owned()));
+    }
+    sqlx::query("UPDATE users SET last_login_at = now() WHERE id = $1")
+        .bind(user.id)
+        .execute(&state.pool)
+        .await?;
 
     let access_token = state.jwt.issue(user.id, &user.email, &user.display_name, &user.roles)?;
     Ok(Json(LoginResponse {
@@ -84,13 +99,63 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>
     }))
 }
 
-pub async fn me(current: CurrentUser, State(state): State<AppState>) -> AppResult<Json<UserDto>> {
+/// Cho phép cả khi còn mật khẩu tạm: web đọc `mustChangePassword` để chuyển màn đổi mật khẩu.
+pub async fn me(current: SessionUser, State(state): State<AppState>) -> AppResult<Json<UserDto>> {
     let user: UserRecord = sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE id = $1")))
         .bind(current.id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::Unauthorized("Tài khoản không còn tồn tại.".to_owned()))?;
     Ok(Json(user.into()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePassword {
+    current_password: String,
+    new_password: String,
+}
+
+/// Đổi mật khẩu của chính mình (kể cả mật khẩu tạm). Các phiên khác bị đăng xuất; phiên này nhận token mới.
+pub async fn change_password(
+    current: SessionUser,
+    State(state): State<AppState>,
+    Json(body): Json<ChangePassword>,
+) -> AppResult<Json<LoginResponse>> {
+    let user: UserRecord = sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE id = $1")))
+        .bind(current.id)
+        .fetch_one(&state.pool)
+        .await?;
+    let hash = user.password_hash.clone();
+    let password = body.current_password.clone();
+    let ok = tokio::task::spawn_blocking(move || bcrypt::verify(password, &hash).unwrap_or(false))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))?;
+    if !ok {
+        return Err(AppError::BadRequest("Mật khẩu hiện tại không đúng.".to_owned()));
+    }
+    users::validate_new_password(&body.current_password, &body.new_password)
+        .map_err(|m| AppError::BadRequest(m.to_owned()))?;
+    let hash = users::hash_password(body.new_password).await?;
+    sqlx::query(
+        "UPDATE users SET password_hash = $2, must_change_password = false, tokens_valid_after = now(), \
+           updated_at = now() WHERE id = $1",
+    )
+    .bind(current.id)
+    .bind(hash)
+    .execute(&state.pool)
+    .await?;
+    tracing::info!(user = %current.id, "người dùng đổi mật khẩu");
+
+    let user: UserRecord = sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE id = $1")))
+        .bind(current.id)
+        .fetch_one(&state.pool)
+        .await?;
+    let access_token = state.jwt.issue(user.id, &user.email, &user.display_name, &user.roles)?;
+    Ok(Json(LoginResponse {
+        access_token,
+        user: user.into(),
+    }))
 }
 
 /// Mã liên kết hết hạn sau chừng này phút.

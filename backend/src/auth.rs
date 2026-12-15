@@ -6,7 +6,7 @@ use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::HeaderMap;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -93,7 +93,7 @@ pub fn generate_token() -> String {
 
 // ----------------------------------------------------------------------
 
-/// Người dùng đang đăng nhập (đọc từ JWT). Thêm vào tham số handler để bắt buộc đăng nhập.
+/// Người dùng đang đăng nhập và đã đổi mật khẩu tạm (nếu có). Thêm vào tham số handler để bắt buộc đăng nhập.
 pub struct CurrentUser {
     pub id: Uuid,
     pub roles: Vec<String>,
@@ -109,22 +109,88 @@ impl CurrentUser {
     }
 }
 
-impl FromRequestParts<AppState> for CurrentUser {
+/// Người dùng đang đăng nhập, kể cả khi còn phải đổi mật khẩu tạm. Chỉ dùng cho `/auth/me` và `/me/password`.
+pub struct SessionUser {
+    pub id: Uuid,
+    pub roles: Vec<String>,
+    pub must_change_password: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct SessionRow {
+    roles: Vec<String>,
+    disabled: bool,
+    must_change_password: bool,
+    tokens_valid_after: Option<DateTime<Utc>>,
+}
+
+/// Token hợp lệ chưa đủ: mỗi request đọc lại tài khoản, để khoá / đổi quyền / đặt lại mật khẩu có hiệu lực ngay
+/// (không chờ token hết hạn). Quyền lấy từ DB, không lấy từ token.
+impl FromRequestParts<AppState> for SessionUser {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let token = bearer(&parts.headers).ok_or_else(|| AppError::Unauthorized("Chưa đăng nhập.".to_owned()))?;
         let claims = state.jwt.decode(token)?;
+        let row: SessionRow = sqlx::query_as(
+            "SELECT roles, disabled_at IS NOT NULL AS disabled, must_change_password, tokens_valid_after \
+             FROM users WHERE id = $1",
+        )
+        .bind(claims.sub)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("Tài khoản không còn tồn tại.".to_owned()))?;
+        if row.disabled {
+            return Err(AppError::Unauthorized("Tài khoản đã bị khoá.".to_owned()));
+        }
+        if session_revoked(claims.iat, row.tokens_valid_after) {
+            return Err(AppError::Unauthorized(
+                "Phiên đăng nhập đã hết hiệu lực, hãy đăng nhập lại.".to_owned(),
+            ));
+        }
         Ok(Self {
             id: claims.sub,
-            roles: claims.roles,
+            roles: row.roles,
+            must_change_password: row.must_change_password,
         })
     }
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let session = SessionUser::from_request_parts(parts, state).await?;
+        if session.must_change_password {
+            return Err(AppError::MustChangePassword);
+        }
+        Ok(Self {
+            id: session.id,
+            roles: session.roles,
+        })
+    }
+}
+
+/// Token cấp (`iat`, giây) trước `tokens_valid_after` thì hết hiệu lực. So theo giây (làm tròn xuống): token mới cấp
+/// ngay sau khi đổi mật khẩu, cùng giây đó, vẫn dùng được.
+pub fn session_revoked(iat: i64, tokens_valid_after: Option<DateTime<Utc>>) -> bool {
+    tokens_valid_after.is_some_and(|t| iat < t.timestamp())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_revoked_by_tokens_valid_after() {
+        let t: DateTime<Utc> = "2026-12-15T03:00:00.750Z".parse().unwrap();
+        let s = t.timestamp();
+        assert!(!session_revoked(s - 100, None));
+        assert!(session_revoked(s - 1, Some(t)));
+        // Token cấp ngay sau khi đổi mật khẩu, cùng giây: vẫn dùng được.
+        assert!(!session_revoked(s, Some(t)));
+        assert!(!session_revoked(s + 1, Some(t)));
+    }
 
     const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";

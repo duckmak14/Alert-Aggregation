@@ -4,6 +4,7 @@ pub mod destinations;
 mod integrations;
 mod routing;
 mod snapshots;
+mod users;
 mod webhook;
 
 use crate::state::AppState;
@@ -20,10 +21,14 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
     let api = Router::new()
         .route("/auth/login", post(auth::login))
         .route("/auth/me", get(auth::me))
+        .route("/me/password", post(auth::change_password))
         .route(
             "/me/telegram-link",
             post(auth::create_telegram_link).delete(auth::delete_telegram_link),
         )
+        .route("/users", get(users::list).post(users::create))
+        .route("/users/{id}", patch(users::update))
+        .route("/users/{id}/reset-password", post(users::reset_password))
         .route("/webhook/alertmanager", post(webhook::receive))
         .route("/alert-groups", get(alert_groups::list))
         .route("/alert-groups/summary", get(alert_groups::summary))

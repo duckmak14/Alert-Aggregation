@@ -6,6 +6,8 @@ export type AuthUser = {
   displayName: string;
   roles: string[];
   telegramLinked?: boolean;
+  /** Đang dùng mật khẩu tạm: phải đổi trước khi dùng tiếp. */
+  mustChangePassword?: boolean;
   avatarUrl?: string | null;
 };
 
@@ -24,4 +26,6 @@ export type JWTContextType = {
   unauthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Đổi mật khẩu của chính mình; nhận token mới (các phiên khác bị đăng xuất). */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 };

@@ -40,6 +40,7 @@ export const endpoints = {
   auth: {
     me: '/api/auth/me',
     telegramLink: '/api/me/telegram-link',
+    password: '/api/me/password',
     login: '/api/auth/login',
   },
   alertGroups: {
@@ -62,6 +63,11 @@ export const endpoints = {
     list: '/api/snapshots',
     details: (id: number) => `/api/snapshots/${id}`,
     replay: (id: number) => `/api/snapshots/${id}/replay`,
+  },
+  users: {
+    list: '/api/users',
+    details: (id: string) => `/api/users/${id}`,
+    resetPassword: (id: string) => `/api/users/${id}/reset-password`,
   },
   destinations: {
     list: '/api/destinations',

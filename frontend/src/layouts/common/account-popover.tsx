@@ -3,12 +3,15 @@ import { useState } from 'react';
 
 import Box from '@mui/material/Box';
 import Avatar from '@mui/material/Avatar';
+import Dialog from '@mui/material/Dialog';
 import Divider from '@mui/material/Divider';
 import { alpha } from '@mui/material/styles';
 import MenuItem from '@mui/material/MenuItem';
 import MenuList from '@mui/material/MenuList';
 import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
+import DialogTitle from '@mui/material/DialogTitle';
+import DialogContent from '@mui/material/DialogContent';
 
 import { paths } from 'src/routes/paths';
 import { useRouter } from 'src/routes/hooks';
@@ -16,7 +19,10 @@ import { useRouter } from 'src/routes/hooks';
 import { useAuthContext } from 'src/auth/hooks';
 
 import { varHover } from 'src/components/animate';
+import { useSnackbar } from 'src/components/snackbar';
 import CustomPopover, { usePopover } from 'src/components/custom-popover';
+
+import { ChangePasswordForm } from 'src/sections/auth/change-password-form';
 
 import TelegramLinkDialog from './telegram-link-dialog';
 
@@ -27,6 +33,8 @@ export default function AccountPopover() {
   const { user, logout } = useAuthContext();
   const popover = usePopover();
   const [linkOpen, setLinkOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const { enqueueSnackbar } = useSnackbar();
 
   const handleLogout = async () => {
     popover.onClose();
@@ -88,6 +96,15 @@ export default function AccountPopover() {
             Liên kết Telegram
           </MenuItem>
           <MenuItem
+            onClick={() => {
+              popover.onClose();
+              setPasswordOpen(true);
+            }}
+            sx={{ m: 1 }}
+          >
+            Đổi mật khẩu
+          </MenuItem>
+          <MenuItem
             onClick={handleLogout}
             sx={{ m: 1, fontWeight: 'fontWeightBold', color: 'error.main' }}
           >
@@ -97,6 +114,24 @@ export default function AccountPopover() {
       </CustomPopover>
 
       <TelegramLinkDialog open={linkOpen} onClose={() => setLinkOpen(false)} />
+
+      <Dialog open={passwordOpen} onClose={() => setPasswordOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Đổi mật khẩu</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2.5 }}>
+            Các phiên đăng nhập khác của bạn sẽ bị đăng xuất.
+          </Typography>
+          {passwordOpen && (
+            <ChangePasswordForm
+              onCancel={() => setPasswordOpen(false)}
+              onDone={() => {
+                setPasswordOpen(false);
+                enqueueSnackbar('Đã đổi mật khẩu.');
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
