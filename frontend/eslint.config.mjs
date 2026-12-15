@@ -10,7 +10,7 @@ import tseslint from 'typescript-eslint';
 // ----------------------------------------------------------------------
 
 export default tseslint.config(
-  { ignores: ['.next/**', 'node_modules/**', 'out/**', 'build/**'] },
+  { ignores: ['.next/**', 'node_modules/**', 'out/**', 'build/**', 'dist/**', 'public/**'] },
 
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -92,7 +92,7 @@ export default tseslint.config(
         {
           order: 'asc',
           type: 'line-length',
-          newlinesBetween: 'always',
+          newlinesBetween: 1,
           groups: [
             ['builtin', 'external'],
             'custom-mui',
@@ -104,20 +104,17 @@ export default tseslint.config(
             'custom-sections',
             'custom-types',
             ['parent', 'sibling', 'index'],
-            'object',
             'unknown',
           ],
-          customGroups: {
-            value: {
-              'custom-mui': '^@mui/.+',
-              'custom-routes': '^src/routes/.+',
-              'custom-hooks': '^src/hooks/.+',
-              'custom-utils': '^src/utils/.+',
-              'custom-components': '^src/components/.+',
-              'custom-sections': '^src/sections/.+',
-              'custom-types': '^src/types/.+',
-            },
-          },
+          customGroups: [
+            { groupName: 'custom-mui', elementNamePattern: '^@mui/.+' },
+            { groupName: 'custom-routes', elementNamePattern: '^src/routes/.+' },
+            { groupName: 'custom-hooks', elementNamePattern: '^src/hooks/.+' },
+            { groupName: 'custom-utils', elementNamePattern: '^src/utils/.+' },
+            { groupName: 'custom-components', elementNamePattern: '^src/components/.+' },
+            { groupName: 'custom-sections', elementNamePattern: '^src/sections/.+' },
+            { groupName: 'custom-types', elementNamePattern: '^src/types/.+' },
+          ],
           internalPattern: ['^src/.+'],
         },
       ],
