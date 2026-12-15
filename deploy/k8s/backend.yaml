@@ -1,16 +1,18 @@
 # Backend Alert Aggregation (alert-api) trên cluster 172.16.66.98, expose NodePort 30500.
 #
-# Image build ngay trên master (chưa có registry), nạp vào containerd của master nên pod chạy trên master:
-#   git clone https://github.com/duckmak14/Alert-Aggregation && cd Alert-Aggregation
-#   TAG=0.1.0-$(git rev-parse --short HEAD)
-#   docker build -t alert-api:$TAG backend
-#   docker save alert-api:$TAG | ctr -n k8s.io images import --base-name docker.io/library/alert-api -
-#   (sửa image bên dưới thành alert-api:$TAG)
+# Các bước build / deploy đầy đủ: deploy/README.md.
 #
-# Secret alert-api tạo tay, không để trong repo:
+# Image build ngay trên master (chưa có registry), nạp vào containerd của master nên pod chạy trên master.
+# Tag theo commit của main lúc build (0.1.0-<sha>), không dùng tag trôi:
+#   kubectl -n alert-aggregation set image deploy/alert-api alert-api=docker.io/library/alert-api:$TAG
+#
+# Secret alert-api tạo tay, không để trong repo (thêm khoá thiếu: kubectl edit secret hoặc tạo lại):
 #   kubectl -n alert-aggregation create secret generic alert-api \
 #     --from-literal=Jwt__Secret="$(openssl rand -base64 48)" \
-#     --from-literal=ConnectionStrings__Postgres="postgres://alert:<password>@postgres:5432/alert_aggregation"
+#     --from-literal=ConnectionStrings__Postgres="postgres://alert:<password>@postgres:5432/alert_aggregation" \
+#     --from-literal=Telegram__BotToken="<token của bot>" \
+#     --from-literal=Admin__Email="<email Admin đầu tiên>" \
+#     --from-literal=Admin__Password="<mật khẩu Admin đầu tiên>"
 #
 # Webhook cho Alertmanager trong cluster: http://alert-api.alert-aggregation.svc:5000/api/webhook/alertmanager
 apiVersion: apps/v1
@@ -39,7 +41,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: alert-api
-          image: docker.io/library/alert-api:0.1.0-a2e93d7
+          image: docker.io/library/alert-api:0.1.0-161b350
           imagePullPolicy: Never
           ports:
             - name: http
@@ -50,6 +52,12 @@ spec:
           env:
             - name: RUST_LOG
               value: info,sqlx=warn
+            # Giai đoạn Shadow: gửi Alert Group sang Telegram, chạy song song receiver cũ.
+            - name: Telegram__Enabled
+              value: "true"
+            # Nút Ack / Snooze / Resolve trong Telegram: bật sau khi đã bấm thử trên bot thật.
+            - name: Telegram__Actions
+              value: "false"
           readinessProbe:
             httpGet:
               path: /healthz
