@@ -1,0 +1,89 @@
+# Backend Alert Aggregation (alert-api) trên cluster 172.16.66.98, expose NodePort 30500.
+#
+# Image build ngay trên master (chưa có registry), nạp vào containerd của master nên pod chạy trên master:
+#   git clone https://github.com/duckmak14/Alert-Aggregation && cd Alert-Aggregation
+#   TAG=0.1.0-$(git rev-parse --short HEAD)
+#   docker build -t alert-api:$TAG backend
+#   docker save alert-api:$TAG | ctr -n k8s.io images import --base-name docker.io/library/alert-api -
+#   (sửa image bên dưới thành alert-api:$TAG)
+#
+# Secret alert-api tạo tay, không để trong repo:
+#   kubectl -n alert-aggregation create secret generic alert-api \
+#     --from-literal=Jwt__Secret="$(openssl rand -base64 48)" \
+#     --from-literal=ConnectionStrings__Postgres="postgres://alert:<password>@postgres:5432/alert_aggregation"
+#
+# Webhook cho Alertmanager trong cluster: http://alert-api.alert-aggregation.svc:5000/api/webhook/alertmanager
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-api
+  namespace: alert-aggregation
+  labels:
+    app: alert-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alert-api
+  template:
+    metadata:
+      labels:
+        app: alert-api
+    spec:
+      # Image chỉ có trong containerd của master (vicmetrics).
+      nodeSelector:
+        kubernetes.io/hostname: vicmetrics
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: alert-api
+          image: docker.io/library/alert-api:0.1.0-a2e93d7
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 5000
+          envFrom:
+            - secretRef:
+                name: alert-api
+          env:
+            - name: RUST_LOG
+              value: info,sqlx=warn
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-api
+  namespace: alert-aggregation
+  labels:
+    app: alert-api
+spec:
+  type: NodePort
+  selector:
+    app: alert-api
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+      nodePort: 30500

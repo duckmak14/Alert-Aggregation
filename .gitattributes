@@ -1,0 +1,2 @@
+# sqlx lưu checksum của file migration: giữ LF ở mọi máy (Windows autocrlf sẽ làm lệch checksum).
+*.sql text eol=lf
