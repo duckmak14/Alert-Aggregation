@@ -1,6 +1,6 @@
 # Plan nâng cấp gói frontend (tụt major)
 
-Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7) đã merge. Đang làm Đợt 3. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
+Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7), Đợt 3 (PR #8) đã merge. Đang làm Đợt 4. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
 
 Nhánh này đã làm sẵn bước nhỏ: Dockerfile chạy `node:26-alpine` (Node 26 là Active LTS từ 10/2026) và `engines.node` là `>=24`.
 
@@ -74,6 +74,7 @@ Hai điểm cần xử lý bất kể có nâng gói hay không:
   - react-i18next mới siết peer React/i18next *(cần xác minh changelog 26/27 và 16–18)*.
   - Chỉ 2 file dùng trực tiếp.
 - Màn ảnh hưởng: toàn app (chữ hiển thị, đổi ngôn ngữ ở `language-popover`, locale DataGrid / picker).
+- **Kết quả (2026-12-15):** không cần sửa mã. App không gọi `t()`, `Trans` hay SSR helper; `fallbackLng: 'en'` đã khai rõ, file ngôn ngữ không có chuỗi rỗng (v27 đổi mặc định `returnEmptyString`). **Lỗi có sẵn (không do nâng cấp):** nút đổi ngôn ngữ không có tác dụng — trên cả i18next 24 (main) lẫn 27, chọn English không ghi `i18nextLng` vào localStorage và DataGrid vẫn tiếng Việt. Nghi `init()` không chạy phía client vì `app/layout.tsx` (server component) chỉ import side-effect `src/locales/i18n` (`'use client'`) — chưa xác minh, tách việc riêng.
 
 ### Đợt 5: MUI core (`@mui/material` 6→9, `@mui/lab`, `@mui/material-nextjs` 7→9)
 - Làm từng major (6→7→8→9), mỗi major là một commit đã build xanh, dùng codemod `npx @mui/codemod`.
