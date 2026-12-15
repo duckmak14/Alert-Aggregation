@@ -3,7 +3,6 @@ use chrono::{DateTime, FixedOffset, Utc};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use uuid::Uuid;
 
 /// Telegram giới hạn 4096 ký tự; chừa chỗ cho phần cuối tin.
 const MAX_LEN: usize = 3800;
@@ -19,7 +18,6 @@ pub const MAX_SEPARATE_REPLIES: usize = 5;
 const MAX_SUMMARY_LINES: usize = 20;
 
 pub struct GroupView {
-    pub id: Uuid,
     pub number: i64,
     pub title: String,
     pub status: String,
@@ -37,7 +35,6 @@ pub struct AlertView {
     pub status: String,
     pub labels: BTreeMap<String, String>,
     pub annotations: BTreeMap<String, String>,
-    pub generator_url: Option<String>,
     pub starts_at: DateTime<Utc>,
     pub ends_at: Option<DateTime<Utc>>,
 }
@@ -84,15 +81,6 @@ fn clip(text: &str, max: usize) -> String {
     }
     let cut: String = text.chars().take(max).collect();
     format!("{}…", escape(cut.trim_end()))
-}
-
-/// Chỉ giữ link http(s): Telegram trả 400 cho link hỏng, làm tin bị chặn.
-fn safe_url(url: &str) -> Option<String> {
-    let url = url.trim();
-    let ok = (url.starts_with("https://") || url.starts_with("http://"))
-        && url.len() <= 1000
-        && !url.chars().any(char::is_whitespace);
-    ok.then(|| escape(url))
 }
 
 /// Dòng đầu: mức độ (theo template của đội vận hành) + số và tiêu đề nhóm.
@@ -200,20 +188,6 @@ fn alert_block(a: &AlertView) -> String {
         time.push_str(&format!(" → 🏁 <code>{}</code>", local_datetime(end)));
     }
     lines.push(time);
-    let links: Vec<String> = [
-        ("📊", "Dashboard", annotation(a, "dashboard_url")),
-        ("📖", "Runbook", annotation(a, "runbook_url")),
-        ("🔗", "Alert", a.generator_url.as_deref()),
-    ]
-    .into_iter()
-    .filter_map(|(icon, label, url)| {
-        url.and_then(safe_url)
-            .map(|u| format!("{icon} <a href=\"{u}\">{label}</a>"))
-    })
-    .collect();
-    if !links.is_empty() {
-        lines.push(links.join(" · "));
-    }
     lines.join("\n")
 }
 
@@ -233,7 +207,7 @@ fn alert_line(a: &AlertView) -> String {
 
 /// Tin gốc của một Alert Group, bố cục theo template Telegram của đội vận hành (đã rút gọn).
 /// `alerts`: alert đang firing; nhóm đã resolve thì là các alert của lần firing cuối.
-pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>) -> String {
+pub fn render_root(g: &GroupView, alerts: &[AlertView]) -> String {
     let mut lines = vec![header_line(g), status_line(g)];
     let mut names: Vec<&str> = alerts.iter().map(|a| a.alertname.as_str()).collect();
     names.sort_unstable();
@@ -251,16 +225,8 @@ pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>
         "<b>Alert:</b> <code>{alertname}</code> · <b>Total:</b> <code>{total}</code>"
     ));
 
-    let footer = public_url.map(|url| {
-        format!(
-            "🔎 <a href=\"{}/dashboard/alerts/{}/\">Xem chi tiết</a>",
-            escape(url),
-            g.id
-        )
-    });
-    // Chừa chỗ cho chân tin và dòng "… và N alert khác".
-    let reserve = footer.as_ref().map_or(0, |f| f.len() + 1) + 60;
-    let mut used: usize = lines.iter().map(|l| l.len() + 1).sum::<usize>() + reserve;
+    // Chừa chỗ cho dòng "… và N alert khác".
+    let mut used: usize = lines.iter().map(|l| l.len() + 1).sum::<usize>() + 60;
 
     let mut shown = 0;
     for a in alerts.iter().take(MAX_FULL_ALERTS) {
@@ -289,10 +255,6 @@ pub fn render_root(g: &GroupView, alerts: &[AlertView], public_url: Option<&str>
     }
     if alerts.len() > shown {
         lines.push(format!("… và {} alert khác", alerts.len() - shown));
-    }
-    if let Some(footer) = footer {
-        lines.push(String::new());
-        lines.push(footer);
     }
     lines.join("\n")
 }
@@ -385,7 +347,6 @@ mod tests {
 
     fn group(status: &str) -> GroupView {
         GroupView {
-            id: Uuid::nil(),
             number: 42,
             title: "KubePodCrashLooping".to_owned(),
             status: status.to_owned(),
@@ -404,7 +365,6 @@ mod tests {
             status: "firing".to_owned(),
             labels: pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
             annotations: BTreeMap::new(),
-            generator_url: None,
             starts_at: "2026-12-15T03:04:05Z".parse().unwrap(),
             ends_at: None,
         }
@@ -430,7 +390,7 @@ mod tests {
         g.title = "<b>x</b> & \"y\"".to_owned();
         let mut a = annotated("A<1>", &[("summary", "p&q <script>")]);
         a.labels.insert("pod".to_owned(), "p&q".to_owned());
-        let text = render_root(&g, &[a], None);
+        let text = render_root(&g, &[a]);
         assert!(text.contains("#42 &lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;"));
         assert!(text.contains("<code>A&lt;1&gt;</code>"));
         assert!(text.contains("Pod: <code>p&amp;q</code>"));
@@ -440,7 +400,7 @@ mod tests {
 
     #[test]
     fn root_follows_ops_template() {
-        let mut a = annotated(
+        let a = annotated(
             "KubePodCrashLooping",
             &[
                 ("summary", "Pod restart liên tục"),
@@ -453,8 +413,7 @@ mod tests {
                 ("dashboard_url", "javascript:alert(1)"),
             ],
         );
-        a.generator_url = Some("http://prom/graph?g0.expr=up".to_owned());
-        let text = render_root(&group("firing"), &[a], Some("https://alert.local"));
+        let text = render_root(&group("firing"), &[a]);
         assert!(
             text.starts_with("🔥 <b>CRITICAL</b> · <b>#42 KubePodCrashLooping</b>\n🔴 Đang firing · Route: ocp-prod")
         );
@@ -466,12 +425,9 @@ mod tests {
         assert!(text.contains("🕒 <code>2026-12-15 10:04:05 (GMT+7)</code>"));
         // Phần rút gọn: không có Impact, Quick checks.
         assert!(!text.contains("API chậm") && !text.contains("oc logs"));
-        // Link lạ bị bỏ, link http(s) giữ.
-        assert!(text.contains(
-            "📖 <a href=\"https://wiki/rb\">Runbook</a> · 🔗 <a href=\"http://prom/graph?g0.expr=up\">Alert</a>"
-        ));
-        assert!(!text.contains("javascript:") && !text.contains("Dashboard"));
-        assert!(text.ends_with("/\">Xem chi tiết</a>"));
+        // Không có link: các ứng dụng đều ở mạng nội bộ, mở từ Telegram không được.
+        assert!(!text.contains("href") && !text.contains("wiki/rb"));
+        assert!(text.ends_with("(GMT+7)</code>"));
     }
 
     #[test]
@@ -479,17 +435,17 @@ mod tests {
         let mut g = group("acknowledged");
         g.severity = "warning".to_owned();
         g.owner_name = Some("Nguyễn A".to_owned());
-        assert!(render_root(&g, &[], None)
+        assert!(render_root(&g, &[])
             .starts_with("⚠️ <b>WARNING</b> · <b>#42 KubePodCrashLooping</b>\n🟡 Đã ack bởi Nguyễn A"));
         g.severity = "info".to_owned();
         g.status = "snoozed".to_owned();
-        let text = render_root(&g, &[], None);
+        let text = render_root(&g, &[]);
         assert!(text.starts_with("ℹ️ <b>INFO</b>") && text.contains("💤 Snooze không hạn"));
         g.snoozed_until = Some("2026-12-14T03:00:00Z".parse().unwrap());
-        assert!(render_root(&g, &[], None).contains("Snooze đến 14/12 10:00"));
+        assert!(render_root(&g, &[]).contains("Snooze đến 14/12 10:00"));
         g.severity = "page".to_owned();
         g.status = "firing".to_owned();
-        assert!(render_root(&g, &[], None).starts_with("🚨 <b>PAGE</b>"));
+        assert!(render_root(&g, &[]).starts_with("🚨 <b>PAGE</b>"));
     }
 
     #[test]
@@ -498,7 +454,7 @@ mod tests {
         let mut a = annotated("A", &[("summary", "s"), ("description", "chi tiết dài")]);
         a.status = "resolved".to_owned();
         a.ends_at = Some("2026-12-15T04:00:00Z".parse().unwrap());
-        let text = render_root(&g, &[a], None);
+        let text = render_root(&g, &[a]);
         assert!(text.starts_with("✅ <b>RESOLVED</b> · <b>#42 KubePodCrashLooping</b>\nĐã resolve (hệ thống) · Route"));
         assert!(text.contains("<b>Total:</b> <code>1</code>"));
         assert!(text.contains("✅ <code>A</code>"));
@@ -507,12 +463,7 @@ mod tests {
             text.contains("🕒 <code>2026-12-15 10:04:05 (GMT+7)</code> → 🏁 <code>2026-12-15 11:00:00 (GMT+7)</code>")
         );
         g.resolved_by = Some("user".to_owned());
-        assert!(render_root(&g, &[], None).contains("Đã resolve bởi người dùng"));
-    }
-
-    #[test]
-    fn root_without_public_url_has_no_link() {
-        assert!(!render_root(&group("firing"), &[], None).contains("href"));
+        assert!(render_root(&g, &[]).contains("Đã resolve bởi người dùng"));
     }
 
     #[test]
@@ -520,7 +471,7 @@ mod tests {
         let alerts: Vec<AlertView> = (0..20)
             .map(|i| annotated(&format!("A{i}"), &[("summary", "s")]))
             .collect();
-        let text = render_root(&group("firing"), &alerts, None);
+        let text = render_root(&group("firing"), &alerts);
         assert_eq!(text.matches("💡 s").count(), MAX_FULL_ALERTS);
         assert_eq!(text.matches("• ").count(), MAX_ALERT_LINES);
         assert!(text.contains("… và 7 alert khác"));
@@ -530,7 +481,7 @@ mod tests {
     #[test]
     fn root_clips_long_annotations() {
         let long = "x".repeat(2000);
-        let text = render_root(&group("firing"), &[annotated("A", &[("description", &long)])], None);
+        let text = render_root(&group("firing"), &[annotated("A", &[("description", &long)])]);
         assert!(text.contains(&format!("📝 {}…", "x".repeat(MAX_DESCRIPTION))));
         assert!(!text.contains(&"x".repeat(MAX_DESCRIPTION + 1)));
     }
@@ -550,10 +501,9 @@ mod tests {
                 a
             })
             .collect();
-        let text = render_root(&group("firing"), &alerts, Some("https://alert.local"));
+        let text = render_root(&group("firing"), &alerts);
         assert!(text.chars().count() <= 4096, "{}", text.chars().count());
         assert!(text.contains("alert khác"));
-        assert!(text.contains("Xem chi tiết"));
     }
 
     #[test]

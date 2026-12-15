@@ -81,8 +81,6 @@ pub struct Config {
     pub admin_email: Option<String>,
     pub admin_password: Option<String>,
     pub telegram: TelegramConfig,
-    /// Địa chỉ web UI người dùng mở được (dựng link trong tin Telegram). Rỗng = không có link.
-    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -126,10 +124,6 @@ impl Config {
             admin_email: s.get("Admin:Email").filter(|v| !v.is_empty()),
             admin_password: s.get("Admin:Password").filter(|v| !v.is_empty()),
             telegram,
-            public_url: s
-                .get("App:PublicUrl")
-                .map(|v| v.trim_end_matches('/').to_owned())
-                .filter(|v| !v.is_empty()),
         })
     }
 }

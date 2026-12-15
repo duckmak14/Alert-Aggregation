@@ -25,7 +25,6 @@ const PACE: Duration = Duration::from_millis(1100);
 pub struct Dispatcher {
     pub pool: PgPool,
     pub telegram: Arc<Telegram>,
-    pub public_url: Option<String>,
     /// Gắn nút thao tác dưới tin gốc (`Telegram:Actions`).
     pub actions: bool,
 }
@@ -72,7 +71,6 @@ struct Claimed {
 
 #[derive(FromRow)]
 struct GroupRow {
-    id: Uuid,
     number: i64,
     title: String,
     status: String,
@@ -90,7 +88,6 @@ struct AlertRow {
     status: String,
     labels: DbJson<BTreeMap<String, String>>,
     annotations: DbJson<BTreeMap<String, String>>,
-    generator_url: Option<String>,
     starts_at: DateTime<Utc>,
     ends_at: Option<DateTime<Utc>>,
 }
@@ -164,7 +161,7 @@ impl From<TgError> for Failure {
 /// Trả `true` nếu có gọi Telegram.
 async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     let Some(group): Option<GroupRow> = sqlx::query_as(
-        "SELECT g.id, g.number, g.title, g.status, g.severity, g.resolved_by, g.snoozed_until, g.firing_count, \
+        "SELECT g.number, g.title, g.status, g.severity, g.resolved_by, g.snoozed_until, g.firing_count, \
                 r.name AS route_name, u.display_name AS owner_name \
          FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id \
          WHERE g.id = $1",
@@ -177,7 +174,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     };
     // Nhóm đang mở: alert đang firing. Nhóm đã resolve: các alert của nhóm, mới kết thúc trước.
     let alerts: Vec<AlertRow> = sqlx::query_as(
-        "SELECT alertname, status, labels, annotations, generator_url, starts_at, ends_at FROM alerts \
+        "SELECT alertname, status, labels, annotations, starts_at, ends_at FROM alerts \
          WHERE alert_group_id = $1 AND ($2 OR status = 'firing') \
          ORDER BY CASE WHEN $2 THEN ends_at END DESC NULLS LAST, starts_at, id LIMIT 50",
     )
@@ -194,7 +191,6 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     .await?;
 
     let view = GroupView {
-        id: group.id,
         number: group.number,
         title: group.title,
         status: group.status,
@@ -212,7 +208,6 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
             status: a.status,
             labels: a.labels.0,
             annotations: a.annotations.0,
-            generator_url: a.generator_url,
             starts_at: a.starts_at,
             ends_at: a.ends_at,
         })
@@ -227,7 +222,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         .collect();
 
     let status = view.status.clone();
-    let text = render::render_root(&view, &alerts, d.public_url.as_deref());
+    let text = render::render_root(&view, &alerts);
     // Bàn phím là một phần nội dung: tắt / bật `Actions` hay đổi trạng thái đều làm tin gốc được sửa.
     let keyboard = if d.actions {
         actions::keyboard(&status, row.id, false)

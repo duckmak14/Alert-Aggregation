@@ -54,15 +54,11 @@ async fn main() -> anyhow::Result<()> {
         )?)),
         None => None,
     };
-    if config.public_url.is_none() {
-        tracing::warn!("chưa đặt App:PublicUrl: tin Telegram sẽ không có link xem chi tiết");
-    }
     match (&telegram, config.telegram.enabled) {
         (Some(client), true) => {
             messenger::dispatch::spawn(messenger::dispatch::Dispatcher {
                 pool: pool.clone(),
                 telegram: client.clone(),
-                public_url: config.public_url.clone(),
                 actions: config.telegram.actions,
             });
             tracing::info!("đã bật gửi Telegram");

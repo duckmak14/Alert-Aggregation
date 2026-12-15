@@ -50,7 +50,6 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | `Telegram__BotToken` | rỗng | Chỉ đặt qua env / Secret. Bắt buộc khi `Enabled=true` |
 | `Telegram__ApiBase` | `https://api.telegram.org` | |
 | `Telegram__Actions` | `false` | Nút Ack / Snooze / Resolve dưới tin gốc + nhận thao tác bằng `getUpdates` (một replica poll). `false` thì bỏ nút ở lần sửa tin kế tiếp |
-| `App__PublicUrl` | rỗng | Địa chỉ web UI để dựng link "Xem chi tiết" trong tin |
 
 Proxy ra ngoài: đặt `HTTPS_PROXY` / `NO_PROXY`. Tạo bot bằng BotFather, thêm bot vào group, tạo Destination với
 `chat_id` của group (dạng `-100…`), bấm **Gửi tin thử**, rồi gán Destination cho Route. Thiết kế: [design/L1.md](../design/L1.md).
