@@ -1,4 +1,5 @@
-import { useLocales as getLocales } from 'src/locales';
+import i18n from 'src/locales/i18n';
+import { allLangs, defaultLang } from 'src/locales/config-lang';
 
 // ----------------------------------------------------------------------
 
@@ -10,11 +11,10 @@ import { useLocales as getLocales } from 'src/locales';
 type InputValue = string | number | null;
 
 function getLocaleCode() {
+  // Hàm thường (không phải hook) → đọc ngôn ngữ hiện tại thẳng từ instance i18next.
   const {
-    currentLang: {
-      numberFormat: { code, currency },
-    },
-  } = getLocales();
+    numberFormat: { code, currency },
+  } = allLangs.find((lang) => lang.value === i18n.language) || defaultLang;
 
   return {
     code: code ?? 'en-US',
