@@ -6,6 +6,7 @@ use super::actions;
 use super::render::{self, Action, AlertView, EntryView, GroupView};
 use super::telegram::{Telegram, TgError};
 use super::CHANNEL;
+use crate::metrics::{self, Loop};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::postgres::PgListener;
@@ -47,7 +48,9 @@ async fn run(d: &Dispatcher) -> anyhow::Result<()> {
     let mut listener = PgListener::connect_with(&d.pool).await?;
     listener.listen(CHANNEL).await?;
     loop {
+        metrics::beat(Loop::Dispatch);
         while let Some(pause) = process_next(d).await? {
+            metrics::beat(Loop::Dispatch);
             tokio::time::sleep(pause).await;
         }
         if let Ok(Err(error)) = tokio::time::timeout(POLL, listener.recv()).await {

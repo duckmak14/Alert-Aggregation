@@ -22,6 +22,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | Method | Đường dẫn | Ghi chú |
 |---|---|---|
 | GET | `/healthz` | probe |
+| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch. Rule: `deploy/k8s/monitoring.yaml` |
 | POST | `/api/auth/login` | `{ email, password }` → `{ accessToken, user }` |
 | GET | `/api/auth/me` | Bearer JWT; có `telegramLinked`, `mustChangePassword` |
 | POST | `/api/me/password` | `{ currentPassword, newPassword }` (≥ 10 ký tự) → `{ accessToken, user }`; các phiên khác bị đăng xuất |
@@ -77,6 +78,14 @@ receivers:
 ## Heartbeat
 
 Gửi alert `Watchdog` (luôn firing) tới cùng receiver, `repeat_interval: 1m`. Không nhận Watchdog trong 5 phút → Integration báo "mất heartbeat". Watchdog không được lưu thành alert.
+
+## Giám sát chính Alert Aggregation
+
+- Trong cluster: Prometheus scrape `/metrics`, rule ở `deploy/k8s/monitoring.yaml` (tồn snapshot > 2 phút, snapshot lỗi, tin
+  Telegram bị chặn, vòng worker / dispatch không chạy > 5 phút). Cảnh báo đi đường thường qua Alertmanager → Alert Aggregation.
+- Ngoài cluster: dead man's switch `deploy/watchdog/` đọc `/metrics` mỗi phút và báo thẳng Telegram khi API, vòng lặp hoặc
+  heartbeat chết.
+- Counter (`*_total`) và mốc vòng lặp tính theo từng tiến trình; số đọc từ DB giống nhau ở mọi replica (rule dùng `max`).
 
 Mất heartbeat thì hệ thống tự tạo alert nội bộ `HeartbeatLost` (critical, label `integration=<tên>` + Static labels), đi qua Route → Alert Group → Telegram như alert thường; Watchdog có lại (hoặc Integration bị tắt) thì alert tự resolve. Integration chưa từng gửi Watchdog không bị báo. 5 phút đầu sau khi backend khởi động chỉ resolve, không tạo mới.
 

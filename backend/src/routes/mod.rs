@@ -55,6 +55,7 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/metrics", get(crate::metrics::handler))
         .nest("/api", api)
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())

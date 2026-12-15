@@ -1,0 +1,17 @@
+# Dead man's switch cho Alert Aggregation (xem deploy/watchdog/README.md). Chạy một lần, do aa-watchdog.timer gọi.
+[Unit]
+Description=Alert Aggregation dead man's switch
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aa-watchdog.sh
+Environment=AA_WATCHDOG_ENV=/etc/aa-watchdog.env
+StateDirectory=aa-watchdog
+Environment=STATE_DIR=/var/lib/aa-watchdog
+TimeoutStartSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

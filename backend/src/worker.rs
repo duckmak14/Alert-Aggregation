@@ -1,5 +1,6 @@
 //! Worker nền: xử lý snapshot `pending` (đánh thức bằng NOTIFY hoặc mỗi 5 s) và chạy việc định kỳ.
 use crate::groups::{self, SnapshotRow};
+use crate::metrics::{self, Loop};
 use sqlx::postgres::PgListener;
 use sqlx::PgPool;
 use std::time::{Duration, Instant};
@@ -26,7 +27,10 @@ async fn run(pool: &PgPool, started: Instant) -> anyhow::Result<()> {
     let mut last_sweep: Option<Instant> = None;
 
     loop {
-        while process_next(pool).await? {}
+        metrics::beat(Loop::Worker);
+        while process_next(pool).await? {
+            metrics::beat(Loop::Worker);
+        }
 
         if last_sweep.is_none_or(|t| t.elapsed() >= SWEEP_EVERY) {
             groups::sweep(pool, started).await?;
@@ -55,7 +59,8 @@ pub async fn process_next(pool: &PgPool) -> anyhow::Result<bool> {
 
     // Savepoint: snapshot lỗi chỉ bị đánh dấu failed, không chặn snapshot sau.
     let mut inner = sqlx::Connection::begin(&mut *tx).await?;
-    match groups::process_snapshot(&mut inner, &snap).await {
+    // Đếm cho /metrics sau khi commit: commit lỗi thì snapshot còn pending, sẽ được xử lý lại.
+    let failed = match groups::process_snapshot(&mut inner, &snap).await {
         Ok(outcome) => {
             inner.commit().await?;
             sqlx::query("UPDATE snapshots SET status = 'processed', error = NULL, processed_at = now() WHERE id = $1")
@@ -63,6 +68,7 @@ pub async fn process_next(pool: &PgPool) -> anyhow::Result<bool> {
                 .execute(&mut *tx)
                 .await?;
             tracing::debug!(snapshot = snap.id, ?outcome, "snapshot processed");
+            false
         }
         Err(error) => {
             inner.rollback().await?;
@@ -73,8 +79,10 @@ pub async fn process_next(pool: &PgPool) -> anyhow::Result<bool> {
                 .bind(message)
                 .execute(&mut *tx)
                 .await?;
+            true
         }
-    }
+    };
     tx.commit().await?;
+    metrics::snapshot_done(failed);
     Ok(true)
 }

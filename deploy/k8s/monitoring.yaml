@@ -1,0 +1,72 @@
+# Prometheus trong cluster scrape `alert-api` /metrics và báo các lỗi "còn sống nhưng hỏng" của chính Alert Aggregation.
+# Cảnh báo đi đường thường: Alertmanager → webhook → Alert Aggregation → Telegram. Vì vậy khi chính alert-api hoặc dispatch
+# chết thì đường này cũng chết: lỗi đó do dead man's switch ngoài cluster báo (deploy/watchdog/).
+# Cần kube-prometheus-stack (CRD monitoring.coreos.com); values đã chọn ServiceMonitor / PrometheusRule ở mọi namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: alert-api
+  namespace: alert-aggregation
+  labels:
+    app: alert-api
+spec:
+  selector:
+    matchLabels:
+      app: alert-api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: alert-api
+  namespace: alert-aggregation
+  labels:
+    app: alert-api
+spec:
+  groups:
+    - name: alert-aggregation
+      rules:
+        # Mỗi replica trả cùng số liệu đọc từ DB: dùng max để không nhân đôi.
+        - alert: AlertAggregationSnapshotBacklog
+          expr: max(alert_api_snapshots_oldest_pending_age_seconds) > 120
+          for: 1m
+          labels:
+            severity: critical
+            namespace: alert-aggregation
+          annotations:
+            summary: Snapshot chờ xử lý quá 2 phút
+            description: >-
+              Snapshot pending cũ nhất đã {{ $value | humanizeDuration }}. Worker không theo kịp hoặc đang lỗi:
+              cảnh báo mới chưa vào Alert Group. Xem log alert-api và màn Snapshots.
+        - alert: AlertAggregationSnapshotFailed
+          expr: sum(increase(alert_api_snapshots_failed_total[10m])) > 0
+          labels:
+            severity: warning
+            namespace: alert-aggregation
+          annotations:
+            summary: Có snapshot xử lý lỗi
+            description: >-
+              Có snapshot bị đánh dấu failed trong 10 phút qua. Xem lỗi ở màn Snapshots (lọc failed); sửa xong thì Replay.
+        - alert: AlertAggregationTelegramBlocked
+          expr: max(alert_api_telegram_messages_blocked) > 0
+          for: 5m
+          labels:
+            severity: warning
+            namespace: alert-aggregation
+          annotations:
+            summary: Có tin Telegram bị chặn
+            description: >-
+              {{ $value }} tin không gửi được (bot bị kick, chat không còn...). Xem cột "Tin bị chặn" ở màn Destinations.
+        - alert: AlertAggregationLoopStalled
+          expr: time() - max by (loop) (alert_api_loop_last_run_timestamp_seconds) > 300
+          labels:
+            severity: critical
+            namespace: alert-aggregation
+          annotations:
+            summary: Vòng lặp {{ $labels.loop }} của alert-api không chạy quá 5 phút
+            description: >-
+              worker: snapshot không được xử lý. dispatch: tin Telegram không được gửi (chính cảnh báo này có thể không tới
+              Telegram; dead man's switch ngoài cluster cũng báo). Xem log alert-api, cân nhắc restart pod.

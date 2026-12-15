@@ -1,2 +1,5 @@
 # sqlx lưu checksum của file migration: giữ LF ở mọi máy (Windows autocrlf sẽ làm lệch checksum).
 *.sql text eol=lf
+# Script và unit systemd chạy trên Linux: CRLF làm bash / systemd lỗi.
+*.sh text eol=lf
+deploy/watchdog/** text eol=lf
