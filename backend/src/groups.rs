@@ -603,15 +603,15 @@ pub async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
 /// Nhóm đã ack quá `routes.ack_timeout_minutes` mà chưa xong → về Firing, bỏ Owner, báo lại (loud).
 async fn ack_timeouts(conn: &mut PgConnection) -> sqlx::Result<()> {
     // Nhóm ack trước khi có cột `acked_at` (hoặc dữ liệu cũ): bắt đầu tính từ bây giờ.
-    sqlx::query("UPDATE alert_groups SET acked_at = now() WHERE status = acknowledged AND acked_at IS NULL")
+    sqlx::query("UPDATE alert_groups SET acked_at = now() WHERE status = 'acknowledged' AND acked_at IS NULL")
         .execute(&mut *conn)
         .await?;
     let due: Vec<(Uuid, Option<Uuid>, i32)> = sqlx::query_as(
         "WITH due AS ( \
            SELECT g.id, g.owner_id, r.ack_timeout_minutes AS minutes FROM alert_groups g JOIN routes r ON r.id = g.route_id \
-           WHERE g.status = acknowledged AND r.ack_timeout_minutes IS NOT NULL \
+           WHERE g.status = 'acknowledged' AND r.ack_timeout_minutes IS NOT NULL \
              AND g.acked_at <= now() - make_interval(mins => r.ack_timeout_minutes) FOR UPDATE OF g) \
-         UPDATE alert_groups g SET status = firing, owner_id = NULL, acked_at = NULL, updated_at = now() \
+         UPDATE alert_groups g SET status = 'firing', owner_id = NULL, acked_at = NULL, updated_at = now() \
          FROM due WHERE g.id = due.id RETURNING due.id, due.owner_id, due.minutes",
     )
     .fetch_all(&mut *conn)
@@ -628,14 +628,14 @@ async fn ack_timeouts(conn: &mut PgConnection) -> sqlx::Result<()> {
 async fn reminders(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE alert_groups SET next_reminder_at = NULL, reminders_sent = 0 \
-         WHERE status <> firing AND (next_reminder_at IS NOT NULL OR reminders_sent > 0)",
+         WHERE status <> 'firing' AND (next_reminder_at IS NOT NULL OR reminders_sent > 0)",
     )
     .execute(&mut *conn)
     .await?;
     sqlx::query(
         "UPDATE alert_groups g SET next_reminder_at = now() + make_interval(mins => r.reminder_minutes) \
          FROM routes r WHERE r.id = g.route_id AND r.reminder_minutes IS NOT NULL \
-           AND g.status = firing AND g.next_reminder_at IS NULL AND g.reminders_sent = 0",
+           AND g.status = 'firing' AND g.next_reminder_at IS NULL AND g.reminders_sent = 0",
     )
     .execute(&mut *conn)
     .await?;
@@ -643,7 +643,7 @@ async fn reminders(conn: &mut PgConnection) -> sqlx::Result<()> {
         "WITH due AS ( \
            SELECT g.id, g.reminders_sent + 1 AS sent, r.reminder_minutes AS minutes \
            FROM alert_groups g JOIN routes r ON r.id = g.route_id \
-           WHERE g.status = firing AND r.reminder_minutes IS NOT NULL \
+           WHERE g.status = 'firing' AND r.reminder_minutes IS NOT NULL \
              AND g.next_reminder_at <= now() AND g.reminders_sent < $1 FOR UPDATE OF g) \
          UPDATE alert_groups g SET reminders_sent = due.sent, \
            next_reminder_at = CASE WHEN due.sent < $1 THEN now() + make_interval(mins => due.minutes) END \
