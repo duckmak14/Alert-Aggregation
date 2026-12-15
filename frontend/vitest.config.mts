@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config';
 
 // ----------------------------------------------------------------------
 // Vitest + React Testing Library config for unit tests.
-// `src/...` imports resolve the same way tsconfig's baseUrl "." does.
+// `src/...` imports resolve the same way tsconfig's "paths" ("src/*") does.
 // ----------------------------------------------------------------------
 
 export default defineConfig({

@@ -1,6 +1,6 @@
 # Plan nâng cấp gói frontend (tụt major)
 
-Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7), Đợt 3 (PR #8), Đợt 4 (PR #9) đã merge. Đang làm Đợt 7 (làm trước Đợt 5–6 vì không đụng `sections/route`). Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
+Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7), Đợt 3 (PR #8), Đợt 4 (PR #9), Đợt 7 (PR #11) đã merge (Đợt 7 làm trước Đợt 5–6 vì không đụng `sections/route`). Đang làm Đợt 8. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
 
 Nhánh này đã làm sẵn bước nhỏ: Dockerfile chạy `node:26-alpine` (Node 26 là Active LTS từ 10/2026) và `engines.node` là `>=24`.
 
@@ -112,6 +112,7 @@ Hai điểm cần xử lý bất kể có nâng gói hay không:
 - Rủi ro lớn: `typescript-eslint` và bước type-check của `next build` dựa vào JS API của TypeScript *(cần xác minh hai bên đã hỗ trợ TS 7 chưa)*.
 - Đề xuất: lên **TS 6** trước (bản cầu nối, bật cảnh báo deprecated), còn TS 7 chờ đến khi `typescript-eslint` và Next hỗ trợ chính thức.
 - Màn ảnh hưởng: không có (chỉ ảnh hưởng tooling).
+- **Kết quả (2026-12-15):** `typescript` 5.9 → 6.0.3, ghim `~6.0` vì `typescript-eslint` 8.76 chỉ hỗ trợ `<6.1.0` (Q5: chưa lên TS 7). TS 6 báo lỗi `baseUrl` deprecated → bỏ `baseUrl`, dựa vào `paths` đã thêm ở Đợt 0; không dùng `ignoreDeprecations`. Không lỗi kiểu nào khác. Next 16.5 đã hỗ trợ TS 7 qua `tsc` CLI; còn chờ `typescript-eslint`.
 
 ## Câu hỏi cần duyệt (trả lời "Duyệt, dùng mặc định" để lấy hết mặc định)
 
