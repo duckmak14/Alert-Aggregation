@@ -8,6 +8,8 @@ nạp vào containerd, rồi `kubectl apply` bằng tay. Manifest trên `main` l
 | `k8s/postgres.yaml` | Namespace `alert-aggregation`, Postgres 16 (StatefulSet, PVC 5Gi) | NodePort `30432` |
 | `k8s/backend.yaml` | `alert-api` (Rust) | NodePort `30500`; trong cluster `http://alert-api.alert-aggregation.svc:5000` |
 | `k8s/frontend.yaml` | `alert-web` (Next.js), gọi `/api/*` sang `alert-api` | `http://172.16.66.98:30501` |
+| `k8s/monitoring.yaml` | ServiceMonitor + PrometheusRule: Prometheus scrape `/metrics` của `alert-api`, báo tồn / lỗi snapshot, tin bị chặn, vòng lặp đứng | cần CRD của kube-prometheus-stack |
+| `watchdog/` | Dead man's switch **ngoài** cluster: báo thẳng Telegram khi cluster / `alert-api` / heartbeat chết. Cài: [`watchdog/README.md`](watchdog/README.md) | systemd timer trên máy khác |
 | `monitoring/kube-prometheus-stack-values.yaml` | Alertmanager gửi webhook sang `alert-api` | Grafana `30030`, Prometheus `30090`, Alertmanager `30093` |
 
 ## 1. Secret (tạo tay, không để trong repo)
@@ -54,7 +56,7 @@ docker save alert-web:$TAG | ctr -n k8s.io images import --base-name docker.io/l
 ## 3. Apply và đổi image
 
 ```bash
-kubectl apply -f deploy/k8s/postgres.yaml -f deploy/k8s/backend.yaml -f deploy/k8s/frontend.yaml
+kubectl apply -f deploy/k8s/postgres.yaml -f deploy/k8s/backend.yaml -f deploy/k8s/frontend.yaml -f deploy/k8s/monitoring.yaml
 kubectl -n alert-aggregation set image deploy/alert-api alert-api=docker.io/library/alert-api:$TAG
 kubectl -n alert-aggregation set image deploy/alert-web alert-web=docker.io/library/alert-web:$TAG
 kubectl -n alert-aggregation rollout status deploy/alert-api

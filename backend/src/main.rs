@@ -7,6 +7,7 @@ mod error;
 mod groups;
 mod matchers;
 mod messenger;
+mod metrics;
 mod routes;
 mod state;
 mod worker;

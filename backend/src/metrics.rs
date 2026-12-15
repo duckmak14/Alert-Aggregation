@@ -1,0 +1,233 @@
+//! `GET /metrics`: số đo dạng text của Prometheus, viết tay (không thêm dependency).
+//!
+//! Hai nguồn:
+//! - Trong tiến trình: mốc thời gian vòng lặp worker / dispatch chạy gần nhất, số snapshot đã xử lý / lỗi (counter, về 0
+//!   khi khởi động lại; Prometheus tự hiểu khi dùng `increase`).
+//! - Đọc DB mỗi lần scrape: chỉ truy vấn rẻ (partial index, nhóm đang mở). Mỗi replica trả cùng số liệu DB: rule dùng `max`.
+//!
+//! Không trả nội dung alert, token hay thông tin người dùng: chỉ số đếm và tên Integration.
+use crate::error::AppResult;
+use crate::state::AppState;
+use axum::extract::State;
+use axum::http::header;
+use axum::response::IntoResponse;
+use chrono::Utc;
+use std::fmt::Write;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+
+static WORKER_LAST_RUN: AtomicI64 = AtomicI64::new(0);
+static DISPATCH_LAST_RUN: AtomicI64 = AtomicI64::new(0);
+static SNAPSHOTS_PROCESSED: AtomicU64 = AtomicU64::new(0);
+static SNAPSHOTS_FAILED: AtomicU64 = AtomicU64::new(0);
+
+/// Vòng lặp nền ghi mốc "còn chạy". Vòng chưa từng chạy (ví dụ Telegram tắt) thì không có trong `/metrics`.
+#[derive(Clone, Copy)]
+pub enum Loop {
+    Worker,
+    Dispatch,
+}
+
+pub fn beat(which: Loop) {
+    let slot = match which {
+        Loop::Worker => &WORKER_LAST_RUN,
+        Loop::Dispatch => &DISPATCH_LAST_RUN,
+    };
+    slot.store(Utc::now().timestamp(), Ordering::Relaxed);
+}
+
+pub fn snapshot_done(failed: bool) {
+    let counter = if failed {
+        &SNAPSHOTS_FAILED
+    } else {
+        &SNAPSHOTS_PROCESSED
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Số liệu một lần scrape; tách khỏi handler để `render` là hàm thuần.
+#[derive(Default)]
+pub struct Sample {
+    pub worker_last_run: i64,
+    pub dispatch_last_run: i64,
+    pub snapshots_processed: u64,
+    pub snapshots_failed: u64,
+    pub snapshots_pending: i64,
+    /// Tuổi (giây) của snapshot `pending` cũ nhất; 0 khi không có.
+    pub oldest_pending_age: f64,
+    /// Nhóm đang mở theo trạng thái (firing / acknowledged / snoozed).
+    pub open_groups: Vec<(String, i64)>,
+    /// (tên Integration, tuổi heartbeat giây): chỉ Integration đang bật và đã từng có heartbeat.
+    pub heartbeats: Vec<(String, f64)>,
+    pub telegram_pending: i64,
+    pub telegram_blocked: i64,
+    /// Tuổi (giây) của tin chờ gửi lâu nhất (không tính tin bị chặn); 0 khi không có.
+    pub telegram_oldest_pending_age: f64,
+}
+
+/// Giá trị label theo cú pháp text của Prometheus: thoát `\`, `"` và xuống dòng.
+fn label(value: &str) -> String {
+    value.replace('\\', r"\\").replace('"', "\\\"").replace('\n', r"\n")
+}
+
+pub fn render(s: &Sample) -> String {
+    let mut out = String::new();
+    let mut metric = |name: &str, kind: &str, help: &str, lines: &[(String, String)]| {
+        let _ = writeln!(out, "# HELP {name} {help}");
+        let _ = writeln!(out, "# TYPE {name} {kind}");
+        for (labels, value) in lines {
+            let _ = writeln!(out, "{name}{labels} {value}");
+        }
+    };
+    let one = |value: String| vec![(String::new(), value)];
+
+    let loops: Vec<(String, String)> = [("worker", s.worker_last_run), ("dispatch", s.dispatch_last_run)]
+        .into_iter()
+        .filter(|(_, t)| *t > 0)
+        .map(|(name, t)| (format!("{{loop=\"{name}\"}}"), t.to_string()))
+        .collect();
+    metric(
+        "alert_api_loop_last_run_timestamp_seconds",
+        "gauge",
+        "Lần cuối vòng lặp nền (worker, dispatch) chạy, Unix time.",
+        &loops,
+    );
+    metric(
+        "alert_api_snapshots_processed_total",
+        "counter",
+        "Snapshot đã xử lý xong ở tiến trình này.",
+        &one(s.snapshots_processed.to_string()),
+    );
+    metric(
+        "alert_api_snapshots_failed_total",
+        "counter",
+        "Snapshot xử lý lỗi (status failed) ở tiến trình này.",
+        &one(s.snapshots_failed.to_string()),
+    );
+    metric(
+        "alert_api_snapshots_pending",
+        "gauge",
+        "Snapshot đang chờ xử lý.",
+        &one(s.snapshots_pending.to_string()),
+    );
+    metric(
+        "alert_api_snapshots_oldest_pending_age_seconds",
+        "gauge",
+        "Tuổi snapshot pending cũ nhất (0 khi không có).",
+        &one(format!("{:.0}", s.oldest_pending_age)),
+    );
+    let groups: Vec<(String, String)> = s
+        .open_groups
+        .iter()
+        .map(|(status, n)| (format!("{{status=\"{}\"}}", label(status)), n.to_string()))
+        .collect();
+    metric(
+        "alert_api_open_groups",
+        "gauge",
+        "Alert Group đang mở theo trạng thái.",
+        &groups,
+    );
+    let heartbeats: Vec<(String, String)> = s
+        .heartbeats
+        .iter()
+        .map(|(name, age)| (format!("{{integration=\"{}\"}}", label(name)), format!("{age:.0}")))
+        .collect();
+    metric(
+        "alert_api_integration_heartbeat_age_seconds",
+        "gauge",
+        "Tuổi heartbeat (Watchdog) gần nhất của Integration đang bật.",
+        &heartbeats,
+    );
+    metric(
+        "alert_api_telegram_messages_pending",
+        "gauge",
+        "Tin Telegram đang chờ gửi / sửa (không tính tin bị chặn).",
+        &one(s.telegram_pending.to_string()),
+    );
+    metric(
+        "alert_api_telegram_messages_blocked",
+        "gauge",
+        "Tin Telegram bị chặn (bot bị kick, chat không tồn tại...), cần Admin xử lý.",
+        &one(s.telegram_blocked.to_string()),
+    );
+    metric(
+        "alert_api_telegram_oldest_pending_age_seconds",
+        "gauge",
+        "Tuổi tin Telegram chờ gửi lâu nhất (0 khi không có).",
+        &one(format!("{:.0}", s.telegram_oldest_pending_age)),
+    );
+    out
+}
+
+pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoResponse> {
+    let pool = &state.pool;
+    let (snapshots_pending, oldest_pending_age): (i64, f64) = sqlx::query_as(
+        "SELECT count(*), COALESCE(EXTRACT(EPOCH FROM now() - min(received_at)), 0)::float8 \
+         FROM snapshots WHERE status = 'pending'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let open_groups: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT status, count(*) FROM alert_groups WHERE status <> 'resolved' GROUP BY status ORDER BY status",
+    )
+    .fetch_all(pool)
+    .await?;
+    let heartbeats: Vec<(String, f64)> = sqlx::query_as(
+        "SELECT name, EXTRACT(EPOCH FROM now() - last_heartbeat_at)::float8 FROM integrations \
+         WHERE enabled AND last_heartbeat_at IS NOT NULL ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await?;
+    let (telegram_pending, telegram_blocked, telegram_oldest_pending_age): (i64, i64, f64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE NOT blocked), count(*) FILTER (WHERE blocked), \
+           COALESCE(EXTRACT(EPOCH FROM now() - min(updated_at) FILTER (WHERE NOT blocked)), 0)::float8 \
+         FROM group_messages WHERE dirty OR blocked",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let body = render(&Sample {
+        worker_last_run: WORKER_LAST_RUN.load(Ordering::Relaxed),
+        dispatch_last_run: DISPATCH_LAST_RUN.load(Ordering::Relaxed),
+        snapshots_processed: SNAPSHOTS_PROCESSED.load(Ordering::Relaxed),
+        snapshots_failed: SNAPSHOTS_FAILED.load(Ordering::Relaxed),
+        snapshots_pending,
+        oldest_pending_age,
+        open_groups,
+        heartbeats,
+        telegram_pending,
+        telegram_blocked,
+        telegram_oldest_pending_age,
+    });
+    Ok((
+        [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_prometheus_text() {
+        let text = render(&Sample {
+            worker_last_run: 1_765_000_000,
+            snapshots_failed: 2,
+            snapshots_pending: 3,
+            oldest_pending_age: 12.6,
+            open_groups: vec![("firing".into(), 4)],
+            heartbeats: vec![("k8s \"a\"\\b".into(), 61.2)],
+            ..Sample::default()
+        });
+        // Vòng dispatch chưa chạy (Telegram tắt): không có dòng nào.
+        assert!(text.contains("alert_api_loop_last_run_timestamp_seconds{loop=\"worker\"} 1765000000\n"));
+        assert!(!text.contains("loop=\"dispatch\""));
+        assert!(text.contains("alert_api_snapshots_failed_total 2\n"));
+        assert!(text.contains("alert_api_snapshots_oldest_pending_age_seconds 13\n"));
+        assert!(text.contains("alert_api_open_groups{status=\"firing\"} 4\n"));
+        assert!(text.contains("alert_api_integration_heartbeat_age_seconds{integration=\"k8s \\\"a\\\"\\\\b\"} 61\n"));
+        // Mỗi metric có đủ HELP và TYPE, kể cả khi không có dòng giá trị.
+        assert_eq!(text.matches("# TYPE ").count(), 10);
+        assert_eq!(text.matches("# HELP ").count(), 10);
+    }
+}
