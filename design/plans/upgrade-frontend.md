@@ -1,6 +1,6 @@
 # Plan nâng cấp gói frontend (tụt major)
 
-Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7), Đợt 3 (PR #8) đã merge. Đang làm Đợt 4. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
+Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7), Đợt 3 (PR #8), Đợt 4 (PR #9) đã merge. Đang làm Đợt 7 (làm trước Đợt 5–6 vì không đụng `sections/route`). Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
 
 Nhánh này đã làm sẵn bước nhỏ: Dockerfile chạy `node:26-alpine` (Node 26 là Active LTS từ 10/2026) và `engines.node` là `>=24`.
 
@@ -98,6 +98,7 @@ Hai điểm cần xử lý bất kể có nâng gói hay không:
 ### Đợt 7: Gói lẻ còn lại
 - `framer-motion` 11→15: gói được đổi tên thành `motion` (`import { m, LazyMotion } from 'motion/react'`), API `m`/`LazyMotion`/`domMax` giữ nguyên. Ảnh hưởng: layout (popover, splash, scroll progress), các màn error/403/404/500.
 - `@iconify/react` 5→6 *(cần xác minh breaking, wrapper chỉ có 1 file)*. Ảnh hưởng: icon mọi màn.
+- **Kết quả (2026-12-15):** `framer-motion` 11.18 → `motion` 15.0 (Q8), 13 file đổi import sang `motion/react`. Motion siết kiểu `ease` (cubic-bezier phải là tuple 4 số) → `EaseType` dùng `Easing` của motion. Motion 13 bỏ lọc prop bằng `@emotion/is-prop-valid`: thử `m.button` làm `component` của MUI (header, settings), trang lỗi — không có cảnh báo prop. `@iconify/react` 5.2 → 6.0: không phải sửa mã.
 - Nếu Q2 chọn giữ các component khung:
   - `react-markdown` 9→10 (bỏ prop `className`)
   - `react-dropzone` 14→20

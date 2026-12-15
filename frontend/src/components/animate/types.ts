@@ -1,18 +1,9 @@
+import type { Easing } from 'motion/react';
+
 // ----------------------------------------------------------------------
 
-type EaseType =
-  | 'linear'
-  | 'easeIn'
-  | 'easeOut'
-  | 'easeInOut'
-  | 'circIn'
-  | 'circOut'
-  | 'circInOut'
-  | 'backIn'
-  | 'backOut'
-  | 'backInOut'
-  | 'anticipate'
-  | number[];
+// Tên easing có sẵn hoặc cubic-bezier [x1, y1, x2, y2] (motion >= 12 bắt buộc đủ 4 số).
+export type EaseType = Easing;
 
 export type VariantsType = {
   distance?: number;
