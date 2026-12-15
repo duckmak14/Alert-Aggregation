@@ -28,6 +28,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/me/password` | `{ currentPassword, newPassword }` (≥ 10 ký tự) → `{ accessToken, user }`; các phiên khác bị đăng xuất |
 | GET / POST | `/api/users` | Admin. POST `{ email, displayName, roles }` → `{ user, temporaryPassword }` (mật khẩu tạm hiện một lần) |
 | PATCH | `/api/users/{id}` | Admin. `{ displayName?, roles?, disabled? }`; không khoá / hạ quyền Admin cuối cùng, không tự khoá mình |
+| GET | `/api/audit-log` | Admin. Lọc `actorId`, `targetType`, `targetId`, `action`, `from`, `to`, phân trang `page` / `pageSize` → `{ items, total }`. Thay đổi cấu hình / tài khoản và đăng nhập, giữ 365 ngày, không chứa bí mật |
 | POST | `/api/users/{id}/reset-password` | Admin. → `{ user, temporaryPassword }`; đăng xuất mọi phiên của người đó |
 | POST / DELETE | `/api/me/telegram-link` | POST: tạo mã liên kết một lần `{ code, expiresAt, botUsername }` (cần `Telegram__Actions=true`); DELETE: gỡ liên kết |
 | POST | `/api/webhook/alertmanager` | Bearer **token của Integration**, payload webhook chuẩn (v4). Lưu snapshot rồi trả **202**; worker xử lý sau |

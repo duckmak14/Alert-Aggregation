@@ -1,4 +1,5 @@
 mod alert_groups;
+mod audit_log;
 mod auth;
 pub mod destinations;
 mod integrations;
@@ -43,6 +44,7 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/routes", get(routing::list).post(routing::create))
         .route("/routes/test", post(routing::test))
         .route("/routes/{id}", patch(routing::update).delete(routing::remove))
+        .route("/audit-log", get(audit_log::list))
         .route("/snapshots", get(snapshots::list))
         .route("/snapshots/{id}", get(snapshots::details))
         .route("/snapshots/{id}/replay", post(snapshots::replay))

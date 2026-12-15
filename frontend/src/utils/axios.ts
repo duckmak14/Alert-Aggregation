@@ -64,6 +64,7 @@ export const endpoints = {
     details: (id: number) => `/api/snapshots/${id}`,
     replay: (id: number) => `/api/snapshots/${id}/replay`,
   },
+  auditLog: '/api/audit-log',
   users: {
     list: '/api/users',
     details: (id: string) => `/api/users/${id}`,
