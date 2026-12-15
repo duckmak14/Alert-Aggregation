@@ -27,6 +27,8 @@ pub struct GroupView {
     pub firing_count: i32,
     pub route_name: Option<String>,
     pub owner_name: Option<String>,
+    /// Người bấm Resolve gần nhất (timeline `resolved`), có thể khác Owner.
+    pub resolver_name: Option<String>,
 }
 
 pub struct AlertView {
@@ -111,8 +113,8 @@ fn status_line(g: &GroupView) -> String {
         },
         "resolved" => {
             if g.resolved_by.as_deref() == Some("user") {
-                match &g.owner_name {
-                    Some(owner) => format!("Đã resolve bởi {}", escape(owner)),
+                match &g.resolver_name {
+                    Some(name) => format!("Đã resolve bởi {}", escape(name)),
                     None => "Đã resolve bởi người dùng".to_owned(),
                 }
             } else {
@@ -142,13 +144,16 @@ const SHOWN_LABELS: [(&str, &str); 10] = [
 ];
 
 fn labels_line(a: &AlertView) -> Option<String> {
+    let label = |key: &str| a.labels.get(key).filter(|v| !v.is_empty());
     let parts: Vec<String> = SHOWN_LABELS
         .iter()
         .filter_map(|(key, name)| {
-            a.labels
-                .get(*key)
-                .filter(|v| !v.is_empty())
-                .map(|v| format!("{name}: <code>{}</code>", clip(v, 120)))
+            // Cluster: OpenShift gắn `ocp_cluster`; Static label của Integration (gợi ý trên web) là `cluster`.
+            let value = match *key {
+                "ocp_cluster" => label("ocp_cluster").or_else(|| label("cluster")),
+                _ => label(key),
+            };
+            value.map(|v| format!("{name}: <code>{}</code>", clip(v, 120)))
         })
         .collect();
     (!parts.is_empty()).then(|| format!("🏷 {}", parts.join(" · ")))
@@ -356,6 +361,7 @@ mod tests {
             firing_count: 2,
             route_name: Some("ocp-prod".to_owned()),
             owner_name: None,
+            resolver_name: None,
         }
     }
 
@@ -464,6 +470,22 @@ mod tests {
         );
         g.resolved_by = Some("user".to_owned());
         assert!(render_root(&g, &[]).contains("Đã resolve bởi người dùng"));
+        // Người resolve là người bấm Resolve, không phải Owner (người đã ack).
+        g.owner_name = Some("Nguyễn A".to_owned());
+        g.resolver_name = Some("Trần B".to_owned());
+        let text = render_root(&g, &[]);
+        assert!(text.contains("Đã resolve bởi Trần B") && !text.contains("Nguyễn A"));
+    }
+
+    #[test]
+    fn root_cluster_from_ocp_cluster_or_cluster() {
+        let g = group("firing");
+        let a = alert("A", &[("cluster", "vm-prod"), ("namespace", "prod")]);
+        assert!(render_root(&g, &[a]).contains("🏷 Cluster: <code>vm-prod</code> · Namespace: <code>prod</code>"));
+        // Có cả hai: ưu tiên `ocp_cluster` của OpenShift.
+        let b = alert("B", &[("cluster", "static"), ("ocp_cluster", "ocp-prod")]);
+        let text = render_root(&g, &[b]);
+        assert!(text.contains("Cluster: <code>ocp-prod</code>") && !text.contains("static"));
     }
 
     #[test]
