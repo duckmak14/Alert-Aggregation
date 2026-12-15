@@ -12,6 +12,7 @@ import type {
   Integration,
   GroupCommand,
   RouteTestResult,
+  TelegramLinkCode,
   AlertGroupDetails,
 } from 'src/types/alerting';
 
@@ -118,6 +119,10 @@ export type RouteInput = {
   enabled: boolean;
   /** `null` = không gửi Telegram. */
   destinationId: string | null;
+  /** `null` = tắt. */
+  ackTimeoutMinutes: number | null;
+  /** `null` = tắt. */
+  reminderMinutes: number | null;
 };
 
 export async function saveRoute(id: string | null, input: Partial<RouteInput>) {
@@ -186,6 +191,23 @@ export async function deleteDestination(id: string) {
 export async function testDestination(id: string) {
   const res = await axios.post<{ messageId: number }>(endpoints.destinations.test(id));
   return res.data;
+}
+
+// ----------------------------------------------------------------------
+// Liên kết Telegram của chính mình (nút thao tác dưới tin gốc).
+
+export function useTelegramLinked() {
+  const { data, isLoading, mutate } = useSWR<{ telegramLinked?: boolean }>(endpoints.auth.me, fetcher);
+  return { linked: data?.telegramLinked ?? false, isLoading, mutate };
+}
+
+export async function createTelegramLink() {
+  const res = await axios.post<TelegramLinkCode>(endpoints.auth.telegramLink);
+  return res.data;
+}
+
+export async function deleteTelegramLink() {
+  await axios.delete(endpoints.auth.telegramLink);
 }
 
 // ----------------------------------------------------------------------

@@ -5,6 +5,7 @@ export type AuthUser = {
   email: string;
   displayName: string;
   roles: string[];
+  telegramLinked?: boolean;
   avatarUrl?: string | null;
 };
 

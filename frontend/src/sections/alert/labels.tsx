@@ -54,6 +54,11 @@ export function HeartbeatLabel({ heartbeat }: { heartbeat: Heartbeat }) {
 
 /** Mô tả một dòng Timeline. */
 export function describeTimeline(kind: string, detail: Record<string, unknown>): string {
+  const text = describeEvent(kind, detail);
+  return detail.via === 'telegram' ? `${text} (qua Telegram)` : text;
+}
+
+function describeEvent(kind: string, detail: Record<string, unknown>): string {
   const alertname = typeof detail.alertname === 'string' ? detail.alertname : '';
   const reason: Record<string, string> = {
     alertmanager: 'Alertmanager báo resolved',
@@ -87,6 +92,10 @@ export function describeTimeline(kind: string, detail: Record<string, unknown>):
       return 'Bỏ snooze';
     case 'snooze_ended':
       return 'Hết snooze, alert vẫn firing';
+    case 'ack_timeout':
+      return `Quá ${detail.minutes} phút sau khi ack chưa xong, nhóm firing lại`;
+    case 'reminder':
+      return `Nhắc lại lần ${detail.count}/${detail.max}: nhóm vẫn firing, chưa ai nhận`;
     case 'unresolved':
       return 'Mở lại nhóm đã resolve tay';
     case 'note':

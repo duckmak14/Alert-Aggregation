@@ -1,4 +1,5 @@
 import { m } from 'motion/react';
+import { useState } from 'react';
 
 import Box from '@mui/material/Box';
 import Avatar from '@mui/material/Avatar';
@@ -17,12 +18,15 @@ import { useAuthContext } from 'src/auth/hooks';
 import { varHover } from 'src/components/animate';
 import CustomPopover, { usePopover } from 'src/components/custom-popover';
 
+import TelegramLinkDialog from './telegram-link-dialog';
+
 // ----------------------------------------------------------------------
 
 export default function AccountPopover() {
   const router = useRouter();
   const { user, logout } = useAuthContext();
   const popover = usePopover();
+  const [linkOpen, setLinkOpen] = useState(false);
 
   const handleLogout = async () => {
     popover.onClose();
@@ -75,6 +79,15 @@ export default function AccountPopover() {
 
         <MenuList>
           <MenuItem
+            onClick={() => {
+              popover.onClose();
+              setLinkOpen(true);
+            }}
+            sx={{ m: 1 }}
+          >
+            Liên kết Telegram
+          </MenuItem>
+          <MenuItem
             onClick={handleLogout}
             sx={{ m: 1, fontWeight: 'fontWeightBold', color: 'error.main' }}
           >
@@ -82,6 +95,8 @@ export default function AccountPopover() {
           </MenuItem>
         </MenuList>
       </CustomPopover>
+
+      <TelegramLinkDialog open={linkOpen} onClose={() => setLinkOpen(false)} />
     </>
   );
 }
