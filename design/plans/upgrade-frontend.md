@@ -1,6 +1,6 @@
 # Plan nâng cấp gói frontend (tụt major)
 
-Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5) đã merge. Đang làm Đợt 2. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
+Trạng thái: **đã duyệt, dùng mặc định cho Q1–Q8** (2026-12-14). Đợt 0 (PR #3), Đợt 1 (PR #5), Đợt 2 (PR #7) đã merge. Đang làm Đợt 3. Lập ngày 2026-12-14 trên nhánh `chore/upgrade-frontend`.
 
 Nhánh này đã làm sẵn bước nhỏ: Dockerfile chạy `node:26-alpine` (Node 26 là Active LTS từ 10/2026) và `engines.node` là `>=24`.
 

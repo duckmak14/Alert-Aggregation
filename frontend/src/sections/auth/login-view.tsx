@@ -23,8 +23,8 @@ import FormProvider, { RHFTextField } from 'src/components/hook-form';
 
 // ----------------------------------------------------------------------
 
-const LoginSchema = z.object({
-  email: z.string().min(1, 'Nhập email').email('Email không hợp lệ'),
+export const LoginSchema = z.object({
+  email: z.string().min(1, 'Nhập email').pipe(z.email('Email không hợp lệ')),
   password: z.string().min(1, 'Nhập mật khẩu'),
 });
 
