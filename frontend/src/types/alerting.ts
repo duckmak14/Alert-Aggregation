@@ -189,3 +189,21 @@ export type WithTemporaryPassword = {
   user: UserAdmin;
   temporaryPassword: string;
 };
+
+// Audit log (Admin).
+export type AuditChange = { from?: unknown; to?: unknown };
+
+export type AuditEntry = {
+  id: number;
+  at: string;
+  actorId: string | null;
+  /** Email người làm, chép lúc ghi. */
+  actorLabel: string;
+  source: 'web' | 'telegram';
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  /** Tên đối tượng, chép lúc ghi. */
+  targetLabel: string | null;
+  changes: Record<string, AuditChange>;
+};

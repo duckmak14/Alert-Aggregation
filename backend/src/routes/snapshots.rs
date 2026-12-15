@@ -1,4 +1,5 @@
 //! Snapshot đã nhận: GET /api/snapshots, GET /api/snapshots/{id}, POST /api/snapshots/{id}/replay (Admin).
+use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -119,6 +120,8 @@ pub async fn replay(
         .bind(CHANNEL)
         .execute(&mut *tx)
         .await?;
+    let entry = Entry::web(user.id, "snapshot.replay", "snapshot", id, format!("#{id}"));
+    audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     let snapshot = sqlx::query_as(AssertSqlSafe(format!("{SELECT_SNAPSHOT} WHERE s.id = $1")))
         .bind(id)

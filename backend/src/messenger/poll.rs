@@ -6,6 +6,7 @@
 use super::actions::{self, Callback};
 use super::render::escape;
 use super::telegram::{Telegram, TgError};
+use crate::audit::{self, Entry};
 use crate::auth::hash_token;
 use crate::error::AppError;
 use crate::groups::{self, Command};
@@ -163,6 +164,8 @@ async fn link(pool: &PgPool, telegram_user_id: i64, code: &str) -> anyhow::Resul
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    let entry = Entry::web(user_id, "telegram.link", "user", user_id, email.as_str()).via("telegram");
+    audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     tracing::info!(%user_id, "đã liên kết tài khoản Telegram");
     Ok(format!("Đã liên kết với <b>{}</b>.", escape(&email)))

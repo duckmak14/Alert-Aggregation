@@ -1,6 +1,7 @@
 //! Route: GET/POST /api/routes, PATCH/DELETE /api/routes/{id}, POST /api/routes/test.
 //! Route đầu tiên khớp (theo `position`) thắng; Route mặc định luôn đứng cuối, không có matcher, không xoá được.
 use crate::alertmanager::{severity_level, Labels};
+use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::groups::{self, load_routes};
@@ -14,7 +15,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{AssertSqlSafe, FromRow};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection};
 use uuid::Uuid;
 
 #[derive(Serialize, FromRow)]
@@ -42,13 +43,19 @@ const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group
      (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
-async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<RouteDto> {
-    sqlx::query_as(AssertSqlSafe(format!("{SELECT_ROUTE} WHERE r.id = $1")))
+/// `lock`: khoá dòng để đọc bản trước cho Audit log. `NO KEY UPDATE` không chặn worker (FK từ alert_groups chỉ cần
+/// KEY SHARE). Thứ tự khoá luôn là dòng Route rồi mới `groups::lock`.
+async fn fetch_one(conn: &mut PgConnection, id: Uuid, lock: bool) -> AppResult<RouteDto> {
+    let lock = if lock { " FOR NO KEY UPDATE OF r" } else { "" };
+    sqlx::query_as(AssertSqlSafe(format!("{SELECT_ROUTE} WHERE r.id = $1{lock}")))
         .bind(id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(conn)
         .await?
         .ok_or_else(|| AppError::NotFound("Không tìm thấy Route.".to_owned()))
 }
+
+/// Trường tính toán: không phải thay đổi của người dùng.
+const AUDIT_IGNORED: [&str; 1] = ["openGroups"];
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<RouteDto>>> {
     let items = sqlx::query_as(AssertSqlSafe(format!(
@@ -154,6 +161,7 @@ pub async fn create(
     let destination_id = body.destination_id.flatten();
     check_destination(&state, destination_id).await?;
     let id = Uuid::new_v4();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, destination_id, \
            ack_timeout_minutes, reminder_minutes) \
@@ -172,9 +180,17 @@ pub async fn create(
         "Ack timeout",
     )?)
     .bind(validate_optional_minutes(body.reminder_minutes.flatten(), "Reminder")?)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
-    Ok((StatusCode::CREATED, Json(fetch_one(&state, id).await?)))
+    let route = fetch_one(&mut tx, id, false).await?;
+    let entry = Entry::web(user.id, "route.create", "route", id, &route.name).changes(audit::diff(
+        None,
+        Some(&audit::json_of(&route)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(route)))
 }
 
 pub async fn update(
@@ -184,7 +200,9 @@ pub async fn update(
     Json(body): Json<RouteInput>,
 ) -> AppResult<Json<RouteDto>> {
     user.require_admin()?;
-    let current = fetch_one(&state, id).await?;
+    let mut tx = state.pool.begin().await?;
+    let current = fetch_one(&mut tx, id, true).await?;
+    let before = audit::json_of(&current);
     let name = body.name.map(|n| n.trim().to_owned()).unwrap_or(current.name);
     if name.is_empty() {
         return Err(AppError::BadRequest("Nhập tên Route.".to_owned()));
@@ -204,7 +222,6 @@ pub async fn update(
     let destination_changed = destination_id != current.destination_id;
 
     // Gán Destination tạo tin cho các nhóm đang mở: chạy dưới groups::lock như mọi đường ghi liên quan Alert Group.
-    let mut tx = state.pool.begin().await?;
     if destination_changed {
         groups::lock(&mut tx).await?;
     }
@@ -239,21 +256,39 @@ pub async fn update(
         let attached = messenger::attach_open_groups(&mut tx, id).await?;
         tracing::info!(route = %id, attached, "gán Destination cho Route");
     }
+    let after = fetch_one(&mut tx, id, false).await?;
+    let entry = Entry::web(user.id, "route.update", "route", id, &after.name).changes(audit::diff(
+        Some(&before),
+        Some(&audit::json_of(&after)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
-    Ok(Json(fetch_one(&state, id).await?))
+    Ok(Json(after))
 }
 
 pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): Path<Uuid>) -> AppResult<StatusCode> {
     user.require_admin()?;
+    let mut tx = state.pool.begin().await?;
+    let not_found = || AppError::BadRequest("Không tìm thấy Route, hoặc đó là Route mặc định.".to_owned());
+    let current = match fetch_one(&mut tx, id, false).await {
+        Err(AppError::NotFound(_)) => return Err(not_found()),
+        other => other?,
+    };
     let result = sqlx::query("DELETE FROM routes WHERE id = $1 AND NOT is_default")
         .bind(id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     if result.rows_affected() == 0 {
-        return Err(AppError::BadRequest(
-            "Không tìm thấy Route, hoặc đó là Route mặc định.".to_owned(),
-        ));
+        return Err(not_found());
     }
+    let entry = Entry::web(user.id, "route.delete", "route", id, &current.name).changes(audit::diff(
+        Some(&audit::json_of(&current)),
+        None,
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

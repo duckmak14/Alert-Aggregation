@@ -1,5 +1,6 @@
 //! Destination (nơi nhận tin Telegram): GET/POST /api/destinations, PATCH/DELETE /api/destinations/{id},
 //! POST /api/destinations/{id}/test. Xem được khi đăng nhập; thêm / sửa / xoá / gửi thử cần Admin.
+use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::groups;
@@ -11,7 +12,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
-use sqlx::{AssertSqlSafe, FromRow};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection};
 use uuid::Uuid;
 
 #[derive(Serialize, FromRow)]
@@ -38,13 +39,16 @@ const SELECT_DESTINATION: &str = "SELECT d.id, d.name, d.chat_id, d.message_thre
      FROM destinations d";
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 
-async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<DestinationDto> {
+async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<DestinationDto> {
     sqlx::query_as(AssertSqlSafe(format!("{SELECT_DESTINATION} WHERE d.id = $1")))
         .bind(id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(conn)
         .await?
         .ok_or_else(|| AppError::NotFound("Không tìm thấy Destination.".to_owned()))
 }
+
+/// Trường tính toán: không phải thay đổi của người dùng.
+const AUDIT_IGNORED: [&str; 2] = ["routes", "blockedMessages"];
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<DestinationDto>>> {
     let items = sqlx::query_as(AssertSqlSafe(format!("{SELECT_DESTINATION} ORDER BY d.name")))
@@ -98,15 +102,24 @@ pub async fn create(
         .chat_id
         .ok_or_else(|| AppError::BadRequest("Nhập chat_id.".to_owned()))?;
     let id = Uuid::new_v4();
+    let mut tx = state.pool.begin().await?;
     sqlx::query("INSERT INTO destinations (id, name, chat_id, message_thread_id, enabled) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)
         .bind(&name)
         .bind(chat_id)
         .bind(validate_thread(body.message_thread_id.flatten())?)
         .bind(body.enabled.unwrap_or(true))
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
-    Ok((StatusCode::CREATED, Json(fetch_one(&state, id).await?)))
+    let destination = fetch_one(&mut tx, id).await?;
+    let entry = Entry::web(user.id, "destination.create", "destination", id, &destination.name).changes(audit::diff(
+        None,
+        Some(&audit::json_of(&destination)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(destination)))
 }
 
 pub async fn update(
@@ -116,15 +129,17 @@ pub async fn update(
     Json(body): Json<DestinationInput>,
 ) -> AppResult<Json<DestinationDto>> {
     user.require_admin()?;
-    let current = fetch_one(&state, id).await?;
+    // Mọi đường sửa Destination đều qua groups::lock: đọc bản trước sau khi có lock là đủ nhất quán.
+    let mut tx = state.pool.begin().await?;
+    groups::lock(&mut tx).await?;
+    let current = fetch_one(&mut tx, id).await?;
+    let before = audit::json_of(&current);
     let name = body.name.map(|n| n.trim().to_owned()).unwrap_or(current.name);
     validate_name(&name)?;
     let chat_id = body.chat_id.unwrap_or(current.chat_id);
     let thread = validate_thread(body.message_thread_id.unwrap_or(current.message_thread_id))?;
     let target_changed = chat_id != current.chat_id || thread != current.message_thread_id;
 
-    let mut tx = state.pool.begin().await?;
-    groups::lock(&mut tx).await?;
     sqlx::query(
         "UPDATE destinations SET name = $2, chat_id = $3, message_thread_id = $4, enabled = $5, updated_at = now() \
          WHERE id = $1",
@@ -140,25 +155,38 @@ pub async fn update(
         // Sửa chat / topic sai: tin chưa gửi chuyển sang nơi mới, tin bị chặn được thử lại.
         messenger::release_destination(&mut tx, id).await?;
     }
+    let after = fetch_one(&mut tx, id).await?;
+    let entry = Entry::web(user.id, "destination.update", "destination", id, &after.name).changes(audit::diff(
+        Some(&before),
+        Some(&audit::json_of(&after)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
-    Ok(Json(fetch_one(&state, id).await?))
+    Ok(Json(after))
 }
 
 pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): Path<Uuid>) -> AppResult<StatusCode> {
     user.require_admin()?;
-    let current = fetch_one(&state, id).await?;
+    let mut tx = state.pool.begin().await?;
+    groups::lock(&mut tx).await?;
+    let current = fetch_one(&mut tx, id).await?;
     if !current.routes.is_empty() {
         return Err(AppError::Conflict(format!(
             "Destination đang được Route dùng: {}. Bỏ Destination khỏi các Route đó trước.",
             current.routes.join(", ")
         )));
     }
-    let mut tx = state.pool.begin().await?;
-    groups::lock(&mut tx).await?;
     sqlx::query("DELETE FROM destinations WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    let entry = Entry::web(user.id, "destination.delete", "destination", id, &current.name).changes(audit::diff(
+        Some(&audit::json_of(&current)),
+        None,
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -170,7 +198,7 @@ pub async fn test(user: CurrentUser, State(state): State<AppState>, Path(id): Pa
         .telegram
         .clone()
         .ok_or_else(|| AppError::BadRequest("Chưa cấu hình Telegram__BotToken trên backend.".to_owned()))?;
-    let destination = fetch_one(&state, id).await?;
+    let destination = fetch_one(&mut *state.pool.acquire().await?, id).await?;
     let text = format!(
         "✅ Tin thử từ Alert Aggregation tới Destination <b>{}</b>.",
         messenger::render::escape(&destination.name)
@@ -186,6 +214,8 @@ pub async fn test(user: CurrentUser, State(state): State<AppState>, Path(id): Pa
     let mut tx = state.pool.begin().await?;
     groups::lock(&mut tx).await?;
     messenger::release_destination(&mut tx, id).await?;
+    let entry = Entry::web(user.id, "destination.test", "destination", id, &destination.name);
+    audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(Json(json!({ "messageId": message_id })))
 }

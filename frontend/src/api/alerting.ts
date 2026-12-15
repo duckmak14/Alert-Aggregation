@@ -9,6 +9,7 @@ import type {
   Snapshot,
   UserAdmin,
   AlertGroup,
+  AuditEntry,
   Destination,
   Integration,
   GroupCommand,
@@ -214,6 +215,26 @@ export async function deleteTelegramLink() {
 
 // ----------------------------------------------------------------------
 // Quản lý người dùng (Admin).
+
+export type AuditFilters = {
+  actorId?: string;
+  targetType?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+/** Audit log (Admin). `enabled = false`: không gọi API. */
+export function useAuditLog(filters: AuditFilters, enabled: boolean) {
+  const { data, isLoading } = useSWR<Page<AuditEntry>>(
+    enabled ? withQuery(endpoints.auditLog, filters) : null,
+    fetcher,
+    REFRESH
+  );
+  return { entries: data?.items ?? [], total: data?.total ?? 0, isLoading };
+}
 
 /** `enabled = false` (không phải Admin): không gọi API, tránh 403. */
 export function useUsers(enabled: boolean) {

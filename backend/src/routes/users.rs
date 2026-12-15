@@ -1,5 +1,6 @@
 //! Quản lý người dùng (Admin): GET/POST /api/users, PATCH /api/users/{id}, POST /api/users/{id}/reset-password.
 //! Không xoá hẳn tài khoản: khoá (`disabled_at`) để giữ lịch sử ai đã ack / resolve trong timeline.
+use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -42,6 +43,9 @@ pub struct WithTemporaryPassword {
 const SELECT_USER: &str = "SELECT id, email, display_name, roles, disabled_at, must_change_password, \
      telegram_user_id IS NOT NULL AS telegram_linked, last_login_at, created_at FROM users";
 
+/// Trường tự cập nhật: không phải thay đổi của Admin.
+const AUDIT_IGNORED: [&str; 1] = ["lastLoginAt"];
+
 async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<UserAdminDto> {
     sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE id = $1")))
         .bind(id)
@@ -80,7 +84,7 @@ pub async fn create(
     let password = generate_temporary_password();
     let hash = hash_password(password.clone()).await?;
 
-    let mut conn = state.pool.acquire().await?;
+    let mut tx = state.pool.begin().await?;
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO users (id, email, display_name, password_hash, roles, must_change_password) \
@@ -91,12 +95,20 @@ pub async fn create(
     .bind(&display_name)
     .bind(hash)
     .bind(&roles)
-    .execute(&mut *conn)
+    .execute(&mut *tx)
     .await
     .map_err(email_conflict)?;
+    let user = fetch_one(&mut tx, id).await?;
+    let entry = Entry::web(current.id, "user.create", "user", id, &user.email).changes(audit::diff(
+        None,
+        Some(&audit::json_of(&user)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
     tracing::info!(actor = %current.id, user = %id, ?roles, "Admin tạo tài khoản");
     Ok(Json(WithTemporaryPassword {
-        user: fetch_one(&mut conn, id).await?,
+        user,
         temporary_password: password,
     }))
 }
@@ -143,6 +155,7 @@ pub async fn update(
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(|| AppError::NotFound("Không tìm thấy người dùng.".to_owned()))?;
+    let before = audit::json_of(&fetch_one(&mut tx, id).await?);
 
     let change = AdminChange {
         self_change: current.id == id,
@@ -167,6 +180,12 @@ pub async fn update(
     .execute(&mut *tx)
     .await?;
     let user = fetch_one(&mut tx, id).await?;
+    let entry = Entry::web(current.id, "user.update", "user", id, &user.email).changes(audit::diff(
+        Some(&before),
+        Some(&audit::json_of(&user)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     tracing::info!(actor = %current.id, user = %id, ?roles, disabled = ?body.disabled, "Admin sửa tài khoản");
     Ok(Json(user))
@@ -184,7 +203,7 @@ pub async fn reset_password(
     }
     let password = generate_temporary_password();
     let hash = hash_password(password.clone()).await?;
-    let mut conn = state.pool.acquire().await?;
+    let mut tx = state.pool.begin().await?;
     let updated = sqlx::query(
         // Thu hồi cả token cấp trong giây hiện tại (xem `auth::session_revoked`).
         "UPDATE users SET password_hash = $2, must_change_password = true, \
@@ -193,14 +212,19 @@ pub async fn reset_password(
     )
     .bind(id)
     .bind(hash)
-    .execute(&mut *conn)
+    .execute(&mut *tx)
     .await?;
     if updated.rows_affected() == 0 {
         return Err(AppError::NotFound("Không tìm thấy người dùng.".to_owned()));
     }
+    let user = fetch_one(&mut tx, id).await?;
+    // Chỉ ghi là đã đặt lại, không ghi mật khẩu tạm.
+    let entry = Entry::web(current.id, "user.reset_password", "user", id, &user.email);
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
     tracing::info!(actor = %current.id, user = %id, "Admin đặt lại mật khẩu");
     Ok(Json(WithTemporaryPassword {
-        user: fetch_one(&mut conn, id).await?,
+        user,
         temporary_password: password,
     }))
 }

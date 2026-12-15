@@ -62,6 +62,11 @@ export function useNavData() {
                   path: paths.dashboard.users,
                   icon: icon('solar:users-group-rounded-bold-duotone'),
                 },
+                {
+                  title: 'Nhật ký',
+                  path: paths.dashboard.audit,
+                  icon: icon('solar:history-bold-duotone'),
+                },
               ]
             : []),
         ],

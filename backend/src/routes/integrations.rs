@@ -1,6 +1,7 @@
 //! Integration (một cụm Alertmanager): GET/POST /api/integrations, PATCH/DELETE /api/integrations/{id},
 //! POST /api/integrations/{id}/rotate-token. Token chỉ trả về một lần (khi tạo / đổi); DB chỉ giữ SHA-256.
 use crate::alertmanager::Labels;
+use crate::audit::{self, Entry};
 use crate::auth::{generate_token, hash_token, CurrentUser};
 use crate::error::{AppError, AppResult};
 use crate::matchers::valid_label_name;
@@ -11,7 +12,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as DbJson;
-use sqlx::{AssertSqlSafe, FromRow};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection};
 use uuid::Uuid;
 
 const KINDS: [&str; 3] = ["openshift", "vm", "other"];
@@ -45,13 +46,18 @@ const SELECT_INTEGRATION: &str = "SELECT i.id, i.name, i.kind, i.cluster, i.envi
      (SELECT COUNT(*) FROM alerts a WHERE a.integration_id = i.id AND a.status = 'firing') AS firing_alerts \
      FROM integrations i";
 
-async fn fetch_one(state: &AppState, id: Uuid) -> AppResult<IntegrationDto> {
-    sqlx::query_as(AssertSqlSafe(format!("{SELECT_INTEGRATION} WHERE i.id = $1")))
+/// `lock`: khoá dòng để đọc bản trước cho Audit log. `NO KEY UPDATE` không chặn webhook (FK từ snapshots chỉ cần KEY SHARE).
+async fn fetch_one(conn: &mut PgConnection, id: Uuid, lock: bool) -> AppResult<IntegrationDto> {
+    let lock = if lock { " FOR NO KEY UPDATE OF i" } else { "" };
+    sqlx::query_as(AssertSqlSafe(format!("{SELECT_INTEGRATION} WHERE i.id = $1{lock}")))
         .bind(id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(conn)
         .await?
         .ok_or_else(|| AppError::NotFound("Không tìm thấy Integration.".to_owned()))
 }
+
+/// Trường tính toán / tự cập nhật: không phải thay đổi của người dùng.
+const AUDIT_IGNORED: [&str; 4] = ["lastReceivedAt", "lastHeartbeatAt", "heartbeat", "firingAlerts"];
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<IntegrationDto>>> {
     let items = sqlx::query_as(AssertSqlSafe(format!("{SELECT_INTEGRATION} ORDER BY i.name")))
@@ -116,6 +122,7 @@ pub async fn create(
 
     let id = Uuid::new_v4();
     let token = generate_token();
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO integrations (id, name, kind, cluster, environment, description, static_labels, token_hash) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -128,10 +135,17 @@ pub async fn create(
     .bind(clean(body.description))
     .bind(DbJson(&static_labels))
     .bind(hash_token(&token))
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    let integration = fetch_one(&state, id).await?;
+    let integration = fetch_one(&mut tx, id, false).await?;
+    let entry = Entry::web(user.id, "integration.create", "integration", id, &integration.name).changes(audit::diff(
+        None,
+        Some(&audit::json_of(&integration)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(IntegrationWithToken { integration, token })))
 }
 
@@ -154,7 +168,9 @@ pub async fn update(
     Json(body): Json<UpdateIntegration>,
 ) -> AppResult<Json<IntegrationDto>> {
     user.require_admin()?;
-    let current = fetch_one(&state, id).await?;
+    let mut tx = state.pool.begin().await?;
+    let current = fetch_one(&mut tx, id, true).await?;
+    let before = audit::json_of(&current);
 
     let name = body.name.map(|n| n.trim().to_owned()).unwrap_or(current.name);
     if name.is_empty() {
@@ -182,10 +198,18 @@ pub async fn update(
     .bind(keep(body.description, current.description))
     .bind(DbJson(&static_labels))
     .bind(body.enabled.unwrap_or(current.enabled))
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
-    Ok(Json(fetch_one(&state, id).await?))
+    let after = fetch_one(&mut tx, id, false).await?;
+    let entry = Entry::web(user.id, "integration.update", "integration", id, &after.name).changes(audit::diff(
+        Some(&before),
+        Some(&audit::json_of(&after)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(Json(after))
 }
 
 pub async fn rotate_token(
@@ -195,27 +219,47 @@ pub async fn rotate_token(
 ) -> AppResult<Json<IntegrationWithToken>> {
     user.require_admin()?;
     let token = generate_token();
+    let mut tx = state.pool.begin().await?;
     let result = sqlx::query("UPDATE integrations SET token_hash = $2 WHERE id = $1")
         .bind(id)
         .bind(hash_token(&token))
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("Không tìm thấy Integration.".to_owned()));
     }
-    let integration = fetch_one(&state, id).await?;
+    let integration = fetch_one(&mut tx, id, false).await?;
+    // Chỉ ghi là đã đổi token, không ghi giá trị.
+    let entry = Entry::web(
+        user.id,
+        "integration.rotate_token",
+        "integration",
+        id,
+        &integration.name,
+    );
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
     Ok(Json(IntegrationWithToken { integration, token }))
 }
 
 /// Xoá Integration kèm alert và snapshot của nó; nhóm mở còn lại được hệ thống resolve ở lượt quét kế tiếp.
 pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): Path<Uuid>) -> AppResult<StatusCode> {
     user.require_admin()?;
+    let mut tx = state.pool.begin().await?;
+    let current = fetch_one(&mut tx, id, false).await?;
     let result = sqlx::query("DELETE FROM integrations WHERE id = $1")
         .bind(id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("Không tìm thấy Integration.".to_owned()));
     }
+    let entry = Entry::web(user.id, "integration.delete", "integration", id, &current.name).changes(audit::diff(
+        Some(&audit::json_of(&current)),
+        None,
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

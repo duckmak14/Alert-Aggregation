@@ -1,5 +1,6 @@
 //! alert-api: nạp cấu hình, kết nối Postgres, chạy migration, phục vụ HTTP.
 mod alertmanager;
+mod audit;
 mod auth;
 mod config;
 mod db;

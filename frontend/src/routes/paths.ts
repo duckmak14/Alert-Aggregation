@@ -27,5 +27,6 @@ export const paths = {
     snapshots: `${ROOTS.DASHBOARD}/snapshots`,
     destinations: `${ROOTS.DASHBOARD}/destinations`,
     users: `${ROOTS.DASHBOARD}/users`,
+    audit: `${ROOTS.DASHBOARD}/audit`,
   },
 };

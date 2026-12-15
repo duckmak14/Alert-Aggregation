@@ -601,6 +601,15 @@ pub async fn sweep(pool: &PgPool, started: Instant) -> anyhow::Result<()> {
         .bind(SNAPSHOT_RETENTION_DAYS)
         .execute(&mut *tx)
         .await?;
+    // Audit log quá hạn: xoá theo lô (lượt sau xoá tiếp), không giữ lock lâu.
+    sqlx::query(
+        "DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE at < now() - make_interval(days => $1) \
+         ORDER BY id LIMIT $2)",
+    )
+    .bind(crate::audit::RETENTION_DAYS)
+    .bind(crate::audit::RETENTION_BATCH)
+    .execute(&mut *tx)
+    .await?;
 
     tx.commit().await?;
     Ok(())
