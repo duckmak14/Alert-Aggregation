@@ -1,0 +1,76 @@
+# Triển khai Alert Aggregation lên k8s
+
+Cluster `172.16.66.98` (master `vicmetrics`). Không có ArgoCD / Flux và chưa có registry: image build ngay trên master,
+nạp vào containerd, rồi `kubectl apply` bằng tay. Manifest trên `main` là nguồn sự thật.
+
+| File | Nội dung | Truy cập |
+|---|---|---|
+| `k8s/postgres.yaml` | Namespace `alert-aggregation`, Postgres 16 (StatefulSet, PVC 5Gi) | NodePort `30432` |
+| `k8s/backend.yaml` | `alert-api` (Rust) | NodePort `30500`; trong cluster `http://alert-api.alert-aggregation.svc:5000` |
+| `k8s/frontend.yaml` | `alert-web` (Next.js), gọi `/api/*` sang `alert-api` | `http://172.16.66.98:30501` |
+| `monitoring/kube-prometheus-stack-values.yaml` | Alertmanager gửi webhook sang `alert-api` | Grafana `30030`, Prometheus `30090`, Alertmanager `30093` |
+
+## 1. Secret (tạo tay, không để trong repo)
+
+```bash
+kubectl apply -f deploy/k8s/postgres.yaml   # lần đầu: tạo namespace (pod chờ tới khi có Secret postgres)
+
+PGPASS="$(openssl rand -base64 24 | tr -d '/+=')"
+kubectl -n alert-aggregation create secret generic postgres \
+  --from-literal=POSTGRES_USER=alert \
+  --from-literal=POSTGRES_PASSWORD="$PGPASS" \
+  --from-literal=POSTGRES_DB=alert_aggregation
+
+kubectl -n alert-aggregation create secret generic alert-api \
+  --from-literal=Jwt__Secret="$(openssl rand -base64 48)" \
+  --from-literal=ConnectionStrings__Postgres="postgres://alert:$PGPASS@postgres:5432/alert_aggregation" \
+  --from-literal=Telegram__BotToken="<token của bot>" \
+  --from-literal=Admin__Email="<email Admin đầu tiên>" \
+  --from-literal=Admin__Password="<mật khẩu Admin đầu tiên>"
+```
+
+- Thêm khoá vào Secret đã có: `kubectl -n alert-aggregation edit secret alert-api` (giá trị base64), hoặc xoá rồi tạo lại.
+- `POSTGRES_PASSWORD` chỉ có tác dụng khi Postgres khởi tạo thư mục dữ liệu lần đầu. **DB đã có dữ liệu** thì đổi mật khẩu
+  bằng `ALTER USER`, rồi cập nhật cả hai Secret và restart `alert-api`:
+  ```bash
+  kubectl -n alert-aggregation exec -it postgres-0 -- psql -U alert -d alert_aggregation -c "ALTER USER alert PASSWORD '<mới>'"
+  ```
+- Token webhook cho Alertmanager: tạo Integration trên web, rồi xem chú thích đầu `monitoring/kube-prometheus-stack-values.yaml`.
+
+## 2. Build image (trên master)
+
+```bash
+git clone https://github.com/duckmak14/Alert-Aggregation && cd Alert-Aggregation   # hoặc git pull trên main
+TAG=0.1.0-$(git rev-parse --short HEAD)
+
+docker build -t alert-api:$TAG backend
+docker save alert-api:$TAG | ctr -n k8s.io images import --base-name docker.io/library/alert-api -
+
+# BACKEND_URL ghi vào bản build: đổi địa chỉ backend phải build lại frontend.
+docker build --build-arg BACKEND_URL=http://alert-api:5000 -t alert-web:$TAG frontend
+docker save alert-web:$TAG | ctr -n k8s.io images import --base-name docker.io/library/alert-web -
+```
+
+## 3. Apply và đổi image
+
+```bash
+kubectl apply -f deploy/k8s/postgres.yaml -f deploy/k8s/backend.yaml -f deploy/k8s/frontend.yaml
+kubectl -n alert-aggregation set image deploy/alert-api alert-api=docker.io/library/alert-api:$TAG
+kubectl -n alert-aggregation set image deploy/alert-web alert-web=docker.io/library/alert-web:$TAG
+kubectl -n alert-aggregation rollout status deploy/alert-api
+kubectl -n alert-aggregation rollout status deploy/alert-web
+```
+
+- Image trong manifest ghi tag đã build gần nhất. Deploy bản mới thì sửa tag trong manifest cùng lúc (commit lên `main`), để
+  manifest luôn cho biết cụm đang chạy bản nào.
+- `alert-api` tự chạy migration khi khởi động: xem log trước khi coi là xong
+  (`kubectl -n alert-aggregation logs deploy/alert-api`).
+
+## 4. Công tắc Telegram (`k8s/backend.yaml`)
+
+| Biến | Giá trị | Ý nghĩa |
+|---|---|---|
+| `Telegram__Enabled` | `"true"` | Gửi Alert Group sang Telegram (giai đoạn Shadow, chạy song song receiver cũ) |
+| `Telegram__Actions` | `"false"` | Nút Ack / Snooze / Resolve trong Telegram; bật sau khi đã bấm thử trên bot thật |
+
+Destination (chat Telegram) và Route cấu hình trên web, lưu trong DB.
