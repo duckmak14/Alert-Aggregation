@@ -67,7 +67,8 @@ web hiện có; timeline vẫn ghi tên chủ token như thao tác trên web.
 | `scope TEXT` CHECK `read` / `write` | |
 | `created_at`, `expires_at NOT NULL`, `last_used_at`, `revoked_at` | |
 
-Index `(user_id) WHERE revoked_at IS NULL`. Không đụng bảng cũ. Token đã thu hồi / hết hạn giữ lại, không xoá (Q5).
+Index `(user_id) WHERE revoked_at IS NULL`. Bảng cũ chỉ nới CHECK `audit_log.source` thêm `api`. Token đã thu hồi /
+hết hạn giữ lại, không xoá (Q5).
 
 ## 6. API
 
