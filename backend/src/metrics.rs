@@ -62,6 +62,8 @@ pub struct Sample {
     pub telegram_blocked: i64,
     /// Tuổi (giây) của tin chờ gửi lâu nhất (không tính tin bị chặn); 0 khi không có.
     pub telegram_oldest_pending_age: f64,
+    /// Bão cảnh báo đang diễn ra (mỗi Destination tối đa một).
+    pub storms_active: i64,
 }
 
 /// Giá trị label theo cú pháp text của Prometheus: thoát `\`, `"` và xuống dòng.
@@ -155,6 +157,12 @@ pub fn render(s: &Sample) -> String {
         "Tuổi tin Telegram chờ gửi lâu nhất (0 khi không có).",
         &one(format!("{:.0}", s.telegram_oldest_pending_age)),
     );
+    metric(
+        "alert_api_storms_active",
+        "gauge",
+        "Bão cảnh báo đang diễn ra: nhóm mới của Destination đó gộp vào một tin tóm tắt.",
+        &one(s.storms_active.to_string()),
+    );
     out
 }
 
@@ -184,6 +192,12 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
     )
     .fetch_one(pool)
     .await?;
+    // Tin tóm tắt bão bị chặn cũng là tin bị chặn.
+    let (storms_active, storms_blocked): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE ended_at IS NULL), count(*) FILTER (WHERE blocked AND NOT finished) FROM storms",
+    )
+    .fetch_one(pool)
+    .await?;
 
     let body = render(&Sample {
         worker_last_run: WORKER_LAST_RUN.load(Ordering::Relaxed),
@@ -195,8 +209,9 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
         open_groups,
         heartbeats,
         telegram_pending,
-        telegram_blocked,
+        telegram_blocked: telegram_blocked + storms_blocked,
         telegram_oldest_pending_age,
+        storms_active,
     });
     Ok((
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
@@ -227,7 +242,8 @@ mod tests {
         assert!(text.contains("alert_api_open_groups{status=\"firing\"} 4\n"));
         assert!(text.contains("alert_api_integration_heartbeat_age_seconds{integration=\"k8s \\\"a\\\"\\\\b\"} 61\n"));
         // Mỗi metric có đủ HELP và TYPE, kể cả khi không có dòng giá trị.
-        assert_eq!(text.matches("# TYPE ").count(), 10);
-        assert_eq!(text.matches("# HELP ").count(), 10);
+        assert_eq!(text.matches("# TYPE ").count(), 11);
+        assert_eq!(text.matches("# HELP ").count(), 11);
+        assert!(text.contains("alert_api_storms_active 0\n"));
     }
 }

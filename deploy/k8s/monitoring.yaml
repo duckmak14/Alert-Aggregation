@@ -60,6 +60,16 @@ spec:
             summary: Có tin Telegram bị chặn
             description: >-
               {{ $value }} tin không gửi được (bot bị kick, chat không còn...). Xem cột "Tin bị chặn" ở màn Destinations.
+        - alert: AlertAggregationStorm
+          expr: max(alert_api_storms_active) > 0
+          labels:
+            severity: warning
+            namespace: alert-aggregation
+          annotations:
+            summary: Đang có bão cảnh báo
+            description: >-
+              {{ $value }} Destination đang trong bão: nhóm mới không có tin Telegram riêng mà gộp vào một tin tóm tắt.
+              Xem danh sách Alert Group trên web.
         - alert: AlertAggregationLoopStalled
           expr: time() - max by (loop) (alert_api_loop_last_run_timestamp_seconds) > 300
           labels:
