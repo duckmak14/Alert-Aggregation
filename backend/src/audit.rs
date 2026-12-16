@@ -15,7 +15,7 @@ pub const RETENTION_DAYS: i32 = 365;
 pub const RETENTION_BATCH: i64 = 1000;
 
 /// Trường không bao giờ được ghi giá trị (kể cả khi DTO lỡ có).
-const SECRET_KEYS: [&str; 7] = [
+const SECRET_KEYS: [&str; 11] = [
     "token",
     "tokenHash",
     "password",
@@ -23,6 +23,10 @@ const SECRET_KEYS: [&str; 7] = [
     "temporaryPassword",
     "code",
     "codeHash",
+    "secret",
+    "totpCode",
+    "recoveryCode",
+    "recoveryCodes",
 ];
 /// Trường luôn bỏ qua: định danh và mốc thời gian tự đổi theo mỗi lần ghi.
 const ALWAYS_IGNORED: [&str; 3] = ["id", "createdAt", "updatedAt"];
@@ -202,7 +206,8 @@ mod tests {
     fn diff_never_contains_secrets() {
         let before = json!({ "name": "i", "token": "old", "tokenHash": "h1", "passwordHash": "p1" });
         let after = json!({ "name": "i", "token": "new", "tokenHash": "h2", "passwordHash": "p2",
-                            "temporaryPassword": "x", "code": "c", "codeHash": "ch", "password": "pw" });
+                            "temporaryPassword": "x", "code": "c", "codeHash": "ch", "password": "pw",
+                            "secret": "s", "totpCode": "123456", "recoveryCode": "r", "recoveryCodes": ["r"] });
         assert_eq!(diff(Some(&before), Some(&after), &[]), json!({}));
         assert_eq!(diff(None, Some(&after), &[]), json!({ "name": { "to": "i" } }));
     }

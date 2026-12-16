@@ -24,6 +24,7 @@ import CustomPopover, { usePopover } from 'src/components/custom-popover';
 
 import { ChangePasswordForm } from 'src/sections/auth/change-password-form';
 
+import TotpDialog from './totp-dialog';
 import ApiTokenDialog from './api-token-dialog';
 import TelegramLinkDialog from './telegram-link-dialog';
 
@@ -36,6 +37,7 @@ export default function AccountPopover() {
   const [linkOpen, setLinkOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [tokensOpen, setTokensOpen] = useState(false);
+  const [totpOpen, setTotpOpen] = useState(false);
   const { enqueueSnackbar } = useSnackbar();
 
   const handleLogout = async () => {
@@ -116,6 +118,15 @@ export default function AccountPopover() {
             Đổi mật khẩu
           </MenuItem>
           <MenuItem
+            onClick={() => {
+              popover.onClose();
+              setTotpOpen(true);
+            }}
+            sx={{ m: 1 }}
+          >
+            Xác thực 2 lớp
+          </MenuItem>
+          <MenuItem
             onClick={handleLogout}
             sx={{ m: 1, fontWeight: 'fontWeightBold', color: 'error.main' }}
           >
@@ -126,6 +137,7 @@ export default function AccountPopover() {
 
       <TelegramLinkDialog open={linkOpen} onClose={() => setLinkOpen(false)} />
       <ApiTokenDialog open={tokensOpen} onClose={() => setTokensOpen(false)} />
+      <TotpDialog open={totpOpen} onClose={() => setTotpOpen(false)} />
 
       <Dialog open={passwordOpen} onClose={() => setPasswordOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>Đổi mật khẩu</DialogTitle>

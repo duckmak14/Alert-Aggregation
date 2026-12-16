@@ -2,12 +2,14 @@
 
 import { z } from 'zod';
 import { useState } from 'react';
+import { useSnackbar } from 'notistack';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 
 import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import Button from '@mui/material/Button';
+import TextField from '@mui/material/TextField';
 import IconButton from '@mui/material/IconButton';
 import Typography from '@mui/material/Typography';
 import InputAdornment from '@mui/material/InputAdornment';
@@ -30,10 +32,16 @@ export const LoginSchema = z.object({
 
 type LoginValues = z.infer<typeof LoginSchema>;
 
+/** Bước nhập lớp thứ hai: mã 6 số từ app hoặc một mã khôi phục. */
+type SecondStep = 'totp' | 'recovery' | null;
+
 export function LoginView() {
   const { login } = useAuthContext();
   const password = useBoolean();
   const [errorMsg, setErrorMsg] = useState('');
+  const [second, setSecond] = useState<SecondStep>(null);
+  const [code, setCode] = useState('');
+  const { enqueueSnackbar } = useSnackbar();
 
   const methods = useForm<LoginValues>({
     resolver: zodResolver(LoginSchema),
@@ -48,9 +56,19 @@ export function LoginView() {
   const onSubmit = handleSubmit(async (data) => {
     try {
       setErrorMsg('');
-      await login(data.email, data.password);
+      const factor =
+        second === 'totp' ? { totpCode: code } : second === 'recovery' ? { recoveryCode: code } : undefined;
+      const user = await login(data.email, data.password, factor);
+      if (second === 'recovery') {
+        enqueueSnackbar(`Đã dùng một mã khôi phục, còn ${user.recoveryCodesLeft ?? 0} mã.`, { variant: 'warning' });
+      }
       // GuestGuard chuyển sang trang returnTo / Tổng quan khi đã đăng nhập.
     } catch (error: any) {
+      if (error?.code === 'totp_required') {
+        setSecond('totp');
+        setCode('');
+        return;
+      }
       setErrorMsg(typeof error === 'string' ? error : error?.message || 'Đăng nhập thất bại');
     }
   });
@@ -88,11 +106,42 @@ export function LoginView() {
               }}
             />
 
+            {second && (
+              <Stack spacing={1}>
+                <TextField
+                  autoFocus
+                  label={second === 'totp' ? 'Mã xác thực (6 số)' : 'Mã khôi phục'}
+                  placeholder={second === 'totp' ? '123456' : 'xxxxx-xxxxx'}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  helperText={
+                    second === 'totp'
+                      ? 'Mở app Authenticator trên điện thoại và nhập mã của Alert Aggregation.'
+                      : 'Mỗi mã khôi phục chỉ dùng được một lần.'
+                  }
+                  slotProps={{
+                    htmlInput: second === 'totp' ? { inputMode: 'numeric', autoComplete: 'one-time-code' } : {},
+                  }}
+                />
+                <Button
+                  size="small"
+                  sx={{ alignSelf: 'flex-start' }}
+                  onClick={() => {
+                    setSecond(second === 'totp' ? 'recovery' : 'totp');
+                    setCode('');
+                  }}
+                >
+                  {second === 'totp' ? 'Mất điện thoại? Dùng mã khôi phục' : 'Dùng mã từ app Authenticator'}
+                </Button>
+              </Stack>
+            )}
+
             <Button
               fullWidth
               color="inherit"
               size="large"
               type="submit"
+              disabled={!!second && !code.trim()}
               variant="contained"
               loading={isSubmitting}
             >

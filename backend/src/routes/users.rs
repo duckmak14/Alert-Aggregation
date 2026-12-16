@@ -1,4 +1,5 @@
-//! Quản lý người dùng (Admin): GET/POST /api/users, PATCH /api/users/{id}, POST /api/users/{id}/reset-password.
+//! Quản lý người dùng (Admin): GET/POST /api/users, PATCH /api/users/{id}, POST /api/users/{id}/reset-password,
+//! POST /api/users/{id}/reset-totp.
 //! Không xoá hẳn tài khoản: khoá (`disabled_at`) để giữ lịch sử ai đã ack / resolve trong timeline.
 use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
@@ -27,6 +28,7 @@ pub struct UserAdminDto {
     disabled_at: Option<DateTime<Utc>>,
     must_change_password: bool,
     telegram_linked: bool,
+    totp_enabled: bool,
     last_login_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
 }
@@ -41,7 +43,8 @@ pub struct WithTemporaryPassword {
 
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_USER: &str = "SELECT id, email, display_name, roles, disabled_at, must_change_password, \
-     telegram_user_id IS NOT NULL AS telegram_linked, last_login_at, created_at FROM users";
+     telegram_user_id IS NOT NULL AS telegram_linked, totp_secret IS NOT NULL AS totp_enabled, last_login_at, created_at \
+     FROM users";
 
 /// Trường tự cập nhật: không phải thay đổi của Admin.
 const AUDIT_IGNORED: [&str; 1] = ["lastLoginAt"];
@@ -239,6 +242,36 @@ pub async fn reset_password(
         user,
         temporary_password: password,
     }))
+}
+
+/// Gỡ xác thực 2 lớp của người khác (mất điện thoại lẫn mã khôi phục). Người đó đăng nhập bằng mật khẩu rồi tự bật lại.
+pub async fn reset_totp(
+    current: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<UserAdminDto>> {
+    current.require_interactive()?;
+    current.require_admin()?;
+    if current.id == id {
+        return Err(bad(
+            "Tắt xác thực 2 lớp của chính mình ở menu tài khoản → Xác thực 2 lớp.",
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    let before = audit::json_of(&fetch_one(&mut tx, id).await?);
+    if !crate::routes::totp::clear(&mut tx, id).await? {
+        return Err(bad("Tài khoản chưa bật xác thực 2 lớp."));
+    }
+    let user = fetch_one(&mut tx, id).await?;
+    let entry = Entry::web(current.id, "user.reset_totp", "user", id, &user.email).changes(audit::diff(
+        Some(&before),
+        Some(&audit::json_of(&user)),
+        &AUDIT_IGNORED,
+    ));
+    audit::record(&mut tx, &entry).await?;
+    tx.commit().await?;
+    tracing::info!(actor = %current.id, user = %id, "Admin gỡ xác thực 2 lớp");
+    Ok(Json(user))
 }
 
 // ----------------------------------------------------------------------

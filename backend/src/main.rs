@@ -11,6 +11,7 @@ mod messenger;
 mod metrics;
 mod routes;
 mod state;
+mod totp;
 mod worker;
 
 use anyhow::Context;
