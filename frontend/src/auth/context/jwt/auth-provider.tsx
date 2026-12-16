@@ -7,8 +7,8 @@ import axios, { endpoints } from 'src/utils/axios';
 import { CONFIG } from 'src/config-global';
 
 import { AuthContext } from './auth-context';
-import type { AuthUser, SecondFactor, AuthStateType } from '../../types';
 import { setSession, STORAGE_KEY, isValidToken } from './utils';
+import type { AuthUser, SecondFactor, AuthStateType } from '../../types';
 
 // ----------------------------------------------------------------------
 // Đăng nhập JWT tối giản: POST /api/auth/login → { accessToken, user }, GET /api/auth/me khi tải lại trang.

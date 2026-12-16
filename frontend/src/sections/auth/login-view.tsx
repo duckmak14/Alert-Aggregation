@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useSnackbar } from 'notistack';
 import { zodResolver } from '@hookform/resolvers/zod';
 
 import Alert from '@mui/material/Alert';
@@ -20,7 +21,6 @@ import { useAuthContext } from 'src/auth/hooks';
 import AuthClassicLayout from 'src/layouts/auth/classic';
 
 import Iconify from 'src/components/iconify';
-import { useSnackbar } from 'src/components/snackbar';
 import FormProvider, { RHFTextField } from 'src/components/hook-form';
 
 // ----------------------------------------------------------------------
