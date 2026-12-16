@@ -25,7 +25,14 @@ import { useCopyToClipboard } from 'src/hooks/use-copy-to-clipboard';
 import { fDateTime } from 'src/utils/format-time';
 
 import { useAuthContext } from 'src/auth/hooks';
-import { useUsers, createUser, updateUser, errorMessage, resetUserPassword } from 'src/api/alerting';
+import {
+  useUsers,
+  createUser,
+  updateUser,
+  errorMessage,
+  resetUserTotp,
+  resetUserPassword,
+} from 'src/api/alerting';
 
 import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
@@ -49,7 +56,7 @@ const EMPTY: FormState = { email: '', displayName: '', role: 'User' };
 const isAdminRow = (u: UserAdmin) => u.roles.includes('Admin');
 const looksLikeEmail = (value: string) => /^[^\s@]+@[^\s@]+$/.test(value.trim());
 
-type Pending = { kind: 'lock' | 'unlock' | 'reset'; user: UserAdmin };
+type Pending = { kind: 'lock' | 'unlock' | 'reset' | 'totp'; user: UserAdmin };
 
 export function UserListView() {
   const settings = useSettingsContext();
@@ -106,6 +113,9 @@ export function UserListView() {
     try {
       if (target.kind === 'reset') {
         setIssued(await resetUserPassword(target.user.id));
+      } else if (target.kind === 'totp') {
+        await resetUserTotp(target.user.id);
+        enqueueSnackbar(`Đã gỡ xác thực 2 lớp của ${target.user.email}.`);
       } else {
         await updateUser(target.user.id, { disabled: target.kind === 'lock' });
         enqueueSnackbar(target.kind === 'lock' ? `Đã khoá ${target.user.email}.` : `Đã mở khoá ${target.user.email}.`);
@@ -121,7 +131,7 @@ export function UserListView() {
     {
       field: 'actions',
       headerName: '',
-      width: 136,
+      width: 176,
       sortable: false,
       renderCell: ({ row }) => {
         const self = row.id === me?.id;
@@ -140,6 +150,16 @@ export function UserListView() {
                   onClick={() => setPending({ kind: 'reset', user: row })}
                 >
                   <Iconify icon="solar:key-bold" />
+                </IconButton>
+              </Tooltip>
+            )}
+            {!self && row.totpEnabled && (
+              <Tooltip title="Gỡ xác thực 2 lớp">
+                <IconButton
+                  aria-label={`Gỡ xác thực 2 lớp ${row.email}`}
+                  onClick={() => setPending({ kind: 'totp', user: row })}
+                >
+                  <Iconify icon="solar:shield-cross-bold" />
                 </IconButton>
               </Tooltip>
             )}
@@ -183,11 +203,22 @@ export function UserListView() {
     {
       field: 'disabledAt',
       headerName: 'Trạng thái',
-      width: 170,
+      width: 150,
       renderCell: ({ row }) => {
-        if (row.disabledAt) return <Label color="error">Đã khoá</Label>;
-        if (row.mustChangePassword) return <Label color="warning">Chờ đổi mật khẩu</Label>;
-        return <Label color="success">Hoạt động</Label>;
+        const status = row.disabledAt ? (
+          <Label color="error">Đã khoá</Label>
+        ) : row.mustChangePassword ? (
+          <Label color="warning">Chờ đổi mật khẩu</Label>
+        ) : (
+          <Label color="success">Hoạt động</Label>
+        );
+        // 2FA nằm chung cột trạng thái: thêm cột riêng làm bảng tràn khổ 1280.
+        return (
+          <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+            {status}
+            {row.totpEnabled && <Label color="info">2FA</Label>}
+          </Stack>
+        );
       },
     },
     {
@@ -199,7 +230,7 @@ export function UserListView() {
     {
       field: 'lastLoginAt',
       headerName: 'Đăng nhập cuối',
-      width: 170,
+      width: 150,
       renderCell: ({ row }) => (row.lastLoginAt ? fDateTime(row.lastLoginAt) : 'chưa đăng nhập'),
     },
   ];
@@ -301,20 +332,30 @@ export function UserListView() {
         title={
           pending?.kind === 'reset'
             ? `Đặt lại mật khẩu ${pending.user.email}?`
-            : pending?.kind === 'lock'
+            : pending?.kind === 'totp'
+              ? `Gỡ xác thực 2 lớp của ${pending.user.email}?`
+              : pending?.kind === 'lock'
               ? `Khoá ${pending?.user.email}?`
               : `Mở khoá ${pending?.user.email}?`
         }
         content={
           pending?.kind === 'reset'
             ? 'Hệ thống sinh mật khẩu tạm mới; người này bị đăng xuất khỏi mọi phiên và phải đổi mật khẩu khi đăng nhập lại.'
-            : pending?.kind === 'lock'
+            : pending?.kind === 'totp'
+              ? 'Dùng khi người này mất cả điện thoại lẫn mã khôi phục. Sau khi gỡ, họ đăng nhập chỉ bằng mật khẩu và tự bật lại ở menu tài khoản.'
+              : pending?.kind === 'lock'
               ? 'Người này bị đăng xuất ngay, không đăng nhập được và không bấm được nút trong Telegram. Nhóm họ đang nhận vẫn giữ nguyên.'
               : 'Người này đăng nhập lại được bằng mật khẩu cũ; liên kết Telegram vẫn còn.'
         }
         action={
           <Button variant="contained" color={pending?.kind === 'lock' ? 'error' : 'primary'} onClick={confirmPending}>
-            {pending?.kind === 'reset' ? 'Đặt lại' : pending?.kind === 'lock' ? 'Khoá' : 'Mở khoá'}
+            {pending?.kind === 'reset'
+              ? 'Đặt lại'
+              : pending?.kind === 'totp'
+                ? 'Gỡ 2FA'
+                : pending?.kind === 'lock'
+                  ? 'Khoá'
+                  : 'Mở khoá'}
           </Button>
         }
       />

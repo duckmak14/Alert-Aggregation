@@ -141,6 +141,18 @@ export type TelegramLinkCode = {
   botUsername: string | null;
 };
 
+/** Bước 1 bật TOTP: secret chỉ trả ở đây. */
+export type TotpSetup = {
+  secret: string;
+  otpauthUri: string;
+  /** QR dạng SVG, chèn thẳng. */
+  qrSvg: string;
+  expiresAt: string;
+};
+
+/** Mã khôi phục bản rõ, chỉ trả đúng một lần. */
+export type RecoveryCodes = { recoveryCodes: string[] };
+
 /** Personal Access Token của chính mình (`/api/me/tokens`). */
 export type ApiTokenScope = 'read' | 'write';
 
@@ -208,6 +220,8 @@ export type UserAdmin = {
   disabledAt: string | null;
   mustChangePassword: boolean;
   telegramLinked: boolean;
+  /** Đã bật xác thực 2 lớp (TOTP). */
+  totpEnabled: boolean;
   lastLoginAt: string | null;
   createdAt: string;
 };

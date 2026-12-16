@@ -6,6 +6,7 @@ mod integrations;
 mod routing;
 mod snapshots;
 mod tokens;
+mod totp;
 mod users;
 mod webhook;
 
@@ -33,6 +34,11 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", patch(users::update))
         .route("/users/{id}/reset-password", post(users::reset_password))
+        .route("/users/{id}/reset-totp", post(users::reset_totp))
+        .route("/me/totp/setup", post(totp::setup))
+        .route("/me/totp/enable", post(totp::enable))
+        .route("/me/totp/disable", post(totp::disable))
+        .route("/me/totp/recovery-codes", post(totp::regenerate_recovery_codes))
         .route("/webhook/alertmanager", post(webhook::receive))
         .route("/alert-groups", get(alert_groups::list))
         .route("/alert-groups/summary", get(alert_groups::summary))

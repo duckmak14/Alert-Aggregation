@@ -43,6 +43,12 @@ export const endpoints = {
     password: '/api/me/password',
     login: '/api/auth/login',
   },
+  totp: {
+    setup: '/api/me/totp/setup',
+    enable: '/api/me/totp/enable',
+    disable: '/api/me/totp/disable',
+    recoveryCodes: '/api/me/totp/recovery-codes',
+  },
   tokens: {
     list: '/api/me/tokens',
     revoke: (id: string) => `/api/me/tokens/${id}`,
@@ -73,6 +79,7 @@ export const endpoints = {
     list: '/api/users',
     details: (id: string) => `/api/users/${id}`,
     resetPassword: (id: string) => `/api/users/${id}/reset-password`,
+    resetTotp: (id: string) => `/api/users/${id}/reset-totp`,
   },
   destinations: {
     list: '/api/destinations',

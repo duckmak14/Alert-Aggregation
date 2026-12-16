@@ -24,6 +24,10 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'auth.change_password': 'Đổi mật khẩu',
   'telegram.link': 'Liên kết Telegram',
   'telegram.unlink': 'Gỡ liên kết Telegram',
+  'totp.enable': 'Bật xác thực 2 lớp',
+  'totp.disable': 'Tắt xác thực 2 lớp',
+  'totp.recovery_regenerate': 'Tạo lại mã khôi phục',
+  'user.reset_totp': 'Gỡ xác thực 2 lớp',
   'pat.create': 'Tạo Token API',
   'pat.revoke': 'Thu hồi Token API',
 };
@@ -47,6 +51,8 @@ const LOGIN_FAILED_REASONS: Record<string, string> = {
   unknown_email: 'email không tồn tại',
   wrong_password: 'sai mật khẩu',
   disabled: 'tài khoản bị khoá',
+  wrong_totp: 'sai mã xác thực 2 lớp',
+  totp_locked: 'tạm khoá do sai mã nhiều lần',
 };
 
 export const auditActionLabel = (action: string) => AUDIT_ACTIONS[action] ?? action;

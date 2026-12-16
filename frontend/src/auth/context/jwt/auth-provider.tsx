@@ -7,7 +7,7 @@ import axios, { endpoints } from 'src/utils/axios';
 import { CONFIG } from 'src/config-global';
 
 import { AuthContext } from './auth-context';
-import type { AuthUser, AuthStateType } from '../../types';
+import type { AuthUser, SecondFactor, AuthStateType } from '../../types';
 import { setSession, STORAGE_KEY, isValidToken } from './utils';
 
 // ----------------------------------------------------------------------
@@ -54,13 +54,20 @@ export function AuthProvider({ children }: Props) {
     initialize();
   }, [initialize]);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, second?: SecondFactor) => {
     const res = await axios.post<{ accessToken: string; user: AuthUser }>(endpoints.auth.login, {
       email,
       password,
+      ...second,
     });
     setSession(res.data.accessToken);
     setState({ loading: false, user: res.data.user });
+    return res.data.user;
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    const res = await axios.get<AuthUser>(endpoints.auth.me);
+    setState({ loading: false, user: res.data });
   }, []);
 
   const logout = useCallback(async () => {
@@ -89,8 +96,9 @@ export function AuthProvider({ children }: Props) {
       login,
       logout,
       changePassword,
+      refreshUser,
     }),
-    [state.user, status, login, logout, changePassword]
+    [state.user, status, login, logout, changePassword, refreshUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

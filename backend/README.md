@@ -23,12 +23,15 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 |---|---|---|
 | GET | `/healthz` | probe |
 | GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch. Rule: `deploy/k8s/monitoring.yaml` |
-| POST | `/api/auth/login` | `{ email, password }` → `{ accessToken, user }` |
-| GET | `/api/auth/me` | Bearer JWT hoặc PAT; có `telegramLinked`, `mustChangePassword` |
+| POST | `/api/auth/login` | `{ email, password, totpCode?, recoveryCode? }` → `{ accessToken, user }`. Đã bật TOTP mà thiếu mã → 401 `code: totp_required`; sai mã 5 lần / 15 phút → khoá 15 phút |
+| GET | `/api/auth/me` | Bearer JWT hoặc PAT; có `telegramLinked`, `mustChangePassword`, `totpEnabled`, `recoveryCodesLeft` |
+| POST | `/api/me/totp/setup`, `/api/me/totp/enable` | Bật xác thực 2 lớp (không dùng PAT): setup → `{ secret, otpauthUri, qrSvg, expiresAt }` (hết hạn 10 phút); enable `{ code }` → `{ recoveryCodes }` (10 mã, hiện một lần) |
+| POST | `/api/me/totp/disable`, `/api/me/totp/recovery-codes` | Tắt `{ password, code }` (mã 6 số hoặc mã khôi phục) → 204; tạo lại mã khôi phục `{ code }` (mã 6 số) → `{ recoveryCodes }` |
 | POST | `/api/me/password` | `{ currentPassword, newPassword }` (≥ 10 ký tự) → `{ accessToken, user }`; các phiên khác bị đăng xuất |
 | GET / POST | `/api/users` | Admin. POST `{ email, displayName, roles }` → `{ user, temporaryPassword }` (mật khẩu tạm hiện một lần) |
 | PATCH | `/api/users/{id}` | Admin. `{ displayName?, roles?, disabled? }`; không khoá / hạ quyền Admin cuối cùng, không tự khoá mình |
 | GET | `/api/audit-log` | Admin. Lọc `actorId`, `targetType`, `targetId`, `action`, `from`, `to`, phân trang `page` / `pageSize` → `{ items, total }`. Thay đổi cấu hình / tài khoản và đăng nhập, giữ 365 ngày, không chứa bí mật |
+| POST | `/api/users/{id}/reset-totp` | Admin, không dùng PAT. Gỡ TOTP của người khác → `UserAdminDto` (`totpEnabled: false`) |
 | POST | `/api/users/{id}/reset-password` | Admin. → `{ user, temporaryPassword }`; đăng xuất mọi phiên và thu hồi mọi PAT của người đó |
 | GET / POST | `/api/me/tokens` | PAT của chính mình (cần đăng nhập bằng mật khẩu, không dùng PAT). GET: token còn hiệu lực + hết hạn trong 30 ngày `{ id, name, prefix, scope, createdAt, expiresAt, lastUsedAt }`; POST `{ name, scope: read\|write, expiresInDays: 30\|90\|365 }` → như trên + `token` (bản rõ một lần). Tối đa 10 token còn hiệu lực |
 | DELETE | `/api/me/tokens/{id}` | Thu hồi PAT của chính mình → 204 |

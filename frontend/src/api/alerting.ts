@@ -8,12 +8,14 @@ import type {
   Summary,
   ApiToken,
   Snapshot,
+  TotpSetup,
   UserAdmin,
   AlertGroup,
   AuditEntry,
   Destination,
   Integration,
   GroupCommand,
+  RecoveryCodes,
   ApiTokenScope,
   CreatedApiToken,
   RouteTestResult,
@@ -292,6 +294,35 @@ export async function updateUser(id: string, input: Partial<Omit<UserInput, 'ema
 export async function resetUserPassword(id: string) {
   const res = await axios.post<WithTemporaryPassword>(endpoints.users.resetPassword(id));
   return res.data;
+}
+
+/** Gỡ xác thực 2 lớp của người khác (mất điện thoại lẫn mã khôi phục). */
+export async function resetUserTotp(id: string) {
+  const res = await axios.post<UserAdmin>(endpoints.users.resetTotp(id));
+  return res.data;
+}
+
+// ----------------------------------------------------------------------
+// Xác thực 2 lớp của chính mình.
+
+export async function setupTotp() {
+  const res = await axios.post<TotpSetup>(endpoints.totp.setup);
+  return res.data;
+}
+
+export async function enableTotp(code: string) {
+  const res = await axios.post<RecoveryCodes>(endpoints.totp.enable, { code });
+  return res.data.recoveryCodes;
+}
+
+/** `code`: mã 6 số hoặc một mã khôi phục. */
+export async function disableTotp(password: string, code: string) {
+  await axios.post(endpoints.totp.disable, { password, code });
+}
+
+export async function regenerateRecoveryCodes(code: string) {
+  const res = await axios.post<RecoveryCodes>(endpoints.totp.recoveryCodes, { code });
+  return res.data.recoveryCodes;
 }
 
 // ----------------------------------------------------------------------

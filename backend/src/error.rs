@@ -15,6 +15,8 @@ pub enum AppError {
     Conflict(String),
     /// Còn mật khẩu tạm: mọi API trừ `/auth/me`, `/me/password` trả 403 với `code` để frontend chuyển màn đổi mật khẩu.
     MustChangePassword,
+    /// Mật khẩu đúng nhưng tài khoản đã bật TOTP và chưa gửi mã: 401 với `code` để web hiện ô nhập mã.
+    TotpRequired,
     Internal(anyhow::Error),
 }
 
@@ -36,6 +38,11 @@ impl IntoResponse for AppError {
                 let message = "Cần đổi mật khẩu trước khi tiếp tục.";
                 let body = json!({ "status": 403, "message": message, "code": "must_change_password" });
                 return (StatusCode::FORBIDDEN, Json(body)).into_response();
+            }
+            AppError::TotpRequired => {
+                let message = "Nhập mã xác thực 2 lớp.";
+                let body = json!({ "status": 401, "message": message, "code": "totp_required" });
+                return (StatusCode::UNAUTHORIZED, Json(body)).into_response();
             }
             AppError::Internal(error) => {
                 tracing::error!(error = ?error, "internal error");
