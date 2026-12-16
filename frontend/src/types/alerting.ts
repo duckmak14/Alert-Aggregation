@@ -63,13 +63,20 @@ export type TimelineEntry = {
 export type GroupMessage = {
   destinationId: string | null;
   destinationName: string | null;
-  state: 'sent' | 'pending' | 'failed' | 'blocked';
+  /** `storm`: nhóm nằm trong tin tóm tắt bão, không có tin gốc riêng. */
+  state: 'sent' | 'pending' | 'failed' | 'blocked' | 'storm';
   lastError: string | null;
   sentAt: string | null;
   nextAttemptAt: string;
 };
 
-export type AlertGroupDetails = AlertGroup & { alerts: Alert[]; timeline: TimelineEntry[]; messages: GroupMessage[] };
+export type AlertGroupDetails = AlertGroup & {
+  alerts: Alert[];
+  timeline: TimelineEntry[];
+  messages: GroupMessage[];
+  /** Nhóm nằm trong bão cảnh báo: gửi trong tin tóm tắt, không có tin gốc riêng. */
+  stormId: number | null;
+};
 
 export type Summary = {
   totals: {
@@ -144,6 +151,10 @@ export type Destination = {
   updatedAt: string;
   routes: string[];
   blockedMessages: number;
+  /** Ngưỡng bão: >= stormThreshold nhóm mới trong stormWindowMinutes phút → gộp vào một tin tóm tắt. 0 = tắt. */
+  stormThreshold: number;
+  stormWindowMinutes: number;
+  activeStorm: { id: number; startedAt: string; groupCount: number } | null;
 };
 
 export type RouteTestResult = {

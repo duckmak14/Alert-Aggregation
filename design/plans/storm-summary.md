@@ -122,8 +122,9 @@ CREATE INDEX ix_group_messages_dest_created ON group_messages (destination_id, c
 ```
 
 - Destination đang có nhận ngưỡng mặc định 10 / 5 ngay khi migrate (Q2). Dòng `group_messages` cũ có `created_at = lúc
-  migrate`: chỉ làm lần đếm đầu tiên sau deploy cao hơn thực tế trong 5 phút đầu (chấp nhận được; có thể đặt `created_at =
-  updated_at` cho dòng cũ nếu muốn chính xác).
+  migrate`, nhưng câu đếm còn đòi `alert_groups.created_at` nằm trong cửa sổ, nên dòng cũ và tin gửi bù cho nhóm cũ
+  (`attach_open_groups`) không bị tính.
+- Khi code: bảng `storms` có thêm `sent_at`; đổi chat / topic của Destination cũng kết thúc bão đang mở.
 - Xoá Destination: hiện đã bị chặn khi còn Route dùng; `storms` xoá theo (`CASCADE`).
 - Đổi / gỡ Destination của Route (`release_destination`): bão đang mở của Destination đó kết thúc luôn.
 

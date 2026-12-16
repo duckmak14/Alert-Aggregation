@@ -3,7 +3,8 @@
 //! Nhận việc bằng lease `claimed_until` trong một câu lệnh ngắn (không giữ khoá dòng hay `groups::lock` khi gọi mạng),
 //! nên groups writer không bao giờ phải chờ Telegram và nhiều replica không gửi trùng.
 use super::actions;
-use super::render::{self, Action, AlertView, EntryView, GroupView};
+use super::render::{self, Action, AlertView, EntryView, GroupView, StormGroupView, StormView};
+use super::storm;
 use super::telegram::{Telegram, TgError};
 use super::CHANNEL;
 use crate::metrics::{self, Loop};
@@ -105,10 +106,15 @@ struct EntryRow {
 
 /// Xử lý một tin đến hạn. `None` = hết việc; `Some(pause)` = còn việc, nghỉ chừng này trước lần sau.
 async fn process_next(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
+    // Tin tóm tắt bão đi trước: đang bão thì nó thay cho hàng chục tin gốc. Nhịp sửa đã giãn bằng `next_attempt_at`.
+    if let Some(pause) = process_storm(d).await? {
+        return Ok(Some(pause));
+    }
     let claimed: Option<Claimed> = sqlx::query_as(
         "UPDATE group_messages SET claimed_until = now() + make_interval(secs => $1) \
          WHERE id = (SELECT id FROM group_messages \
-                     WHERE dirty AND NOT blocked AND destination_id IS NOT NULL AND next_attempt_at <= now() \
+                     WHERE dirty AND NOT blocked AND destination_id IS NOT NULL AND storm_id IS NULL \
+                       AND next_attempt_at <= now() \
                        AND (claimed_until IS NULL OR claimed_until < now()) \
                      ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING id, alert_group_id, chat_id, message_thread_id, message_id, rendered_hash, version, \
@@ -300,22 +306,189 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
     Ok(called)
 }
 
+#[derive(FromRow)]
+struct ClaimedStorm {
+    id: i64,
+    destination_id: Uuid,
+    chat_id: i64,
+    message_thread_id: Option<i64>,
+    message_id: Option<i64>,
+    rendered_hash: Option<String>,
+    version: i64,
+    attempts: i32,
+    started_at: DateTime<Utc>,
+    ended_at: Option<DateTime<Utc>>,
+}
+
+#[derive(FromRow)]
+struct StormGroupRow {
+    number: i64,
+    title: String,
+    status: String,
+    severity: String,
+    firing_count: i32,
+    snoozed_until: Option<DateTime<Utc>>,
+    owner_name: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+/// Gửi / sửa một tin tóm tắt bão đến hạn. `None` = không có bão nào cần gửi.
+async fn process_storm(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
+    let claimed: Option<ClaimedStorm> = sqlx::query_as(
+        "UPDATE storms SET claimed_until = now() + make_interval(secs => $1) \
+         WHERE id = (SELECT id FROM storms \
+                     WHERE dirty AND NOT blocked AND NOT finished AND next_attempt_at <= now() \
+                       AND (claimed_until IS NULL OR claimed_until < now()) \
+                     ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         RETURNING id, destination_id, chat_id, message_thread_id, message_id, rendered_hash, version, attempts, \
+                   started_at, ended_at",
+    )
+    .bind(LEASE_SECONDS as f64)
+    .fetch_optional(&d.pool)
+    .await?;
+    let Some(row) = claimed else {
+        return Ok(None);
+    };
+
+    match deliver_storm(d, &row).await {
+        Ok((called, finished)) => {
+            // Lần sửa sau cách ít nhất EDIT_INTERVAL_SECONDS; lần sửa cuối (hết bão, mọi nhóm resolve) được `touch`
+            // / `end_quiet` kéo về `now()`. Bão chỉ khép khi không có thay đổi mới trong lúc gửi.
+            sqlx::query(
+                "UPDATE storms SET claimed_until = NULL, attempts = 0, last_error = NULL, \
+                   finished = ($3 AND version = $2), dirty = (version <> $2), \
+                   last_edit_at = CASE WHEN $4 THEN now() ELSE last_edit_at END, \
+                   next_attempt_at = CASE WHEN $4 THEN now() + make_interval(secs => $5) ELSE next_attempt_at END \
+                 WHERE id = $1",
+            )
+            .bind(row.id)
+            .bind(row.version)
+            .bind(finished)
+            .bind(called)
+            .bind(f64::from(storm::EDIT_INTERVAL_SECONDS))
+            .execute(&d.pool)
+            .await?;
+            if finished {
+                tracing::info!(storm = row.id, "tin tóm tắt bão đã khép");
+            }
+            Ok(Some(if called { PACE } else { Duration::ZERO }))
+        }
+        Err(Failure::Db(error)) => Err(error),
+        Err(Failure::Telegram(error)) => {
+            let attempts = row.attempts + 1;
+            let message = error.to_string();
+            let (delay, blocked, forget_root, pause) = classify(&error, attempts);
+            tracing::warn!(storm = row.id, attempts, blocked, error = %message, "gửi tin tóm tắt bão lỗi");
+            sqlx::query(
+                "UPDATE storms SET claimed_until = NULL, attempts = $2, last_error = $3, blocked = $4, \
+                   next_attempt_at = now() + make_interval(secs => $5), \
+                   message_id = CASE WHEN $6 THEN NULL ELSE message_id END, \
+                   rendered_hash = CASE WHEN $6 THEN NULL ELSE rendered_hash END \
+                 WHERE id = $1",
+            )
+            .bind(row.id)
+            .bind(attempts)
+            .bind(&message)
+            .bind(blocked)
+            .bind(delay as f64)
+            .bind(forget_root)
+            .execute(&d.pool)
+            .await?;
+            Ok(Some(pause))
+        }
+    }
+}
+
+/// Trả (có gọi Telegram, bão đã xong: hết bão và không còn nhóm mở).
+async fn deliver_storm(d: &Dispatcher, row: &ClaimedStorm) -> Result<(bool, bool), Failure> {
+    let destination_name: String = sqlx::query_scalar("SELECT name FROM destinations WHERE id = $1")
+        .bind(row.destination_id)
+        .fetch_optional(&d.pool)
+        .await?
+        .unwrap_or_default();
+    let groups: Vec<StormGroupRow> = sqlx::query_as(
+        "SELECT g.number, g.title, g.status, g.severity, g.firing_count, g.snoozed_until, \
+                u.display_name AS owner_name, g.created_at \
+         FROM group_messages m JOIN alert_groups g ON g.id = m.alert_group_id \
+         LEFT JOIN users u ON u.id = g.owner_id \
+         WHERE m.storm_id = $1",
+    )
+    .bind(row.id)
+    .fetch_all(&d.pool)
+    .await?;
+    let groups: Vec<StormGroupView> = groups
+        .into_iter()
+        .map(|g| StormGroupView {
+            number: g.number,
+            title: g.title,
+            status: g.status,
+            severity: g.severity,
+            firing_count: g.firing_count,
+            snoozed_until: g.snoozed_until,
+            owner_name: g.owner_name,
+            created_at: g.created_at,
+        })
+        .collect();
+    let finished = row.ended_at.is_some() && groups.iter().all(|g| g.status == "resolved");
+    let text = render::render_storm(
+        &StormView {
+            destination_name,
+            started_at: row.started_at,
+            ended_at: row.ended_at,
+        },
+        &groups,
+    );
+    let hash = render::content_hash(&text);
+
+    let called = match row.message_id {
+        None => {
+            let id = d
+                .telegram
+                .send_message(row.chat_id, row.message_thread_id, &text, None, None)
+                .await?;
+            sqlx::query("UPDATE storms SET message_id = $2, rendered_hash = $3, sent_at = now() WHERE id = $1")
+                .bind(row.id)
+                .bind(id)
+                .bind(&hash)
+                .execute(&d.pool)
+                .await?;
+            true
+        }
+        Some(_) if row.rendered_hash.as_deref() == Some(hash.as_str()) => false,
+        Some(id) => {
+            d.telegram.edit_message_text(row.chat_id, id, &text, None).await?;
+            sqlx::query("UPDATE storms SET rendered_hash = $2 WHERE id = $1")
+                .bind(row.id)
+                .bind(&hash)
+                .execute(&d.pool)
+                .await?;
+            true
+        }
+    };
+    Ok((called, finished))
+}
+
 /// Thời gian chờ trước lần thử thứ `attempts` (đếm từ 1): 5 s × 2^(attempts-1), tối đa 5 phút.
 pub fn backoff_seconds(attempts: i32) -> i64 {
     let exp = attempts.clamp(1, 16) - 1;
     (5i64 << exp).min(MAX_BACKOFF_SECONDS)
 }
 
-/// Ghi lỗi, hẹn lần thử sau. Trả khoảng nghỉ của cả dispatcher (429 thường áp cho cả chat).
-async fn record_failure(d: &Dispatcher, row: &Claimed, error: &TgError) -> anyhow::Result<Duration> {
-    let attempts = row.attempts + 1;
-    let message = error.to_string();
-    let (delay, blocked, forget_root, pause): (i64, bool, bool, Duration) = match error {
+/// Cách xử lý lỗi Telegram: (chờ bao lâu, chặn tin, quên tin đã gửi để gửi lại, nghỉ của cả dispatcher).
+fn classify(error: &TgError, attempts: i32) -> (i64, bool, bool, Duration) {
+    match error {
         TgError::RetryAfter(s) => (*s as i64, false, false, Duration::from_secs(*s)),
         TgError::MessageGone => (0, false, true, PACE),
         TgError::Fatal(_) => (0, true, false, PACE),
         TgError::Transient(_) | TgError::NotModified => (backoff_seconds(attempts), false, false, PACE),
-    };
+    }
+}
+
+/// Ghi lỗi, hẹn lần thử sau. Trả khoảng nghỉ của cả dispatcher (429 thường áp cho cả chat).
+async fn record_failure(d: &Dispatcher, row: &Claimed, error: &TgError) -> anyhow::Result<Duration> {
+    let attempts = row.attempts + 1;
+    let message = error.to_string();
+    let (delay, blocked, forget_root, pause) = classify(error, attempts);
     tracing::warn!(group_message = row.id, attempts, blocked, error = %message, "gửi Telegram lỗi");
     sqlx::query(
         "UPDATE group_messages SET claimed_until = NULL, attempts = $2, last_error = $3, blocked = $4, \

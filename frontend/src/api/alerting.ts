@@ -177,6 +177,8 @@ export type DestinationInput = {
   chatId: number;
   messageThreadId: number | null;
   enabled: boolean;
+  stormThreshold: number;
+  stormWindowMinutes: number;
 };
 
 export async function saveDestination(id: string | null, input: Partial<DestinationInput>) {

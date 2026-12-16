@@ -285,9 +285,12 @@ pub struct GroupDetails {
     alerts: Vec<AlertDto>,
     timeline: Vec<TimelineDto>,
     messages: Vec<MessageDto>,
+    /// Nhóm nằm trong bão: không có tin gốc riêng, thể hiện trong tin tóm tắt bão.
+    storm_id: Option<i64>,
 }
 
-/// Trạng thái tin Telegram của nhóm: `sent` | `pending` | `failed` (đang thử lại) | `blocked` (chờ Admin sửa).
+/// Trạng thái tin Telegram của nhóm: `sent` | `pending` | `failed` (đang thử lại) | `blocked` (chờ Admin sửa) |
+/// `storm` (trong tin tóm tắt bão, không có tin gốc riêng).
 #[derive(Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDto {
@@ -330,6 +333,7 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     let messages: Vec<MessageDto> = sqlx::query_as(
         "SELECT m.destination_id, d.name AS destination_name, \
            CASE WHEN m.blocked THEN 'blocked' \
+                WHEN m.storm_id IS NOT NULL THEN 'storm' \
                 WHEN m.dirty AND m.last_error IS NOT NULL THEN 'failed' \
                 WHEN m.dirty OR m.message_id IS NULL THEN 'pending' \
                 ELSE 'sent' END AS state, \
@@ -341,11 +345,19 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_all(&state.pool)
     .await?;
 
+    let storm_id: Option<i64> = sqlx::query_scalar(
+        "SELECT storm_id FROM group_messages WHERE alert_group_id = $1 AND storm_id IS NOT NULL LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+
     Ok(GroupDetails {
         group,
         alerts,
         timeline,
         messages,
+        storm_id,
     })
 }
 

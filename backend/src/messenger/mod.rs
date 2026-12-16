@@ -3,10 +3,12 @@
 //! - Đường ghi (groups writer, đang giữ advisory lock) chỉ **đánh dấu** tin cần cập nhật: [`mark_dirty`],
 //!   [`attach_open_groups`]. Không gọi mạng trong lock.
 //! - [`dispatch`] chạy nền, nhận việc bằng lease (`claimed_until`) rồi gọi Telegram ngoài transaction.
+//! - [`storm`]: nhiều nhóm mới trong thời gian ngắn trên một Destination → một tin tóm tắt bão thay cho tin gốc riêng.
 pub mod actions;
 pub mod dispatch;
 pub mod poll;
 pub mod render;
+pub mod storm;
 pub mod telegram;
 
 use sqlx::PgConnection;
@@ -25,9 +27,13 @@ async fn notify(conn: &mut PgConnection) -> sqlx::Result<()> {
 /// Đánh dấu tin của nhóm cần đối chiếu lại. Nhóm đang mở chưa có tin mà Route có Destination (đang bật) thì tạo tin.
 /// `entry_id`: sự kiện timeline vừa ghi — tin mới tạo bắt đầu con trỏ reply từ đó (không reply cho chính sự kiện tạo ra nó).
 /// Gọi trong transaction đang giữ `groups::lock`.
+///
+/// Nhóm trong bão (`storm_id`) không có tin gốc riêng: dòng của nó không bao giờ dirty, thay vào đó tin tóm tắt của bão
+/// được đánh dấu cần sửa (xem [`storm`]).
 pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Option<i64>) -> sqlx::Result<()> {
+    storm::detach_if_finished(conn, group_id).await?;
     let updated = sqlx::query(
-        "UPDATE group_messages SET dirty = TRUE, version = version + 1, updated_at = now() \
+        "UPDATE group_messages SET dirty = (storm_id IS NULL), version = version + 1, updated_at = now() \
          WHERE alert_group_id = $1 AND destination_id IS NOT NULL",
     )
     .bind(group_id)
@@ -36,18 +42,45 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
     .rows_affected();
 
     if updated == 0 {
-        let inserted = sqlx::query(
-            "INSERT INTO group_messages (alert_group_id, destination_id, chat_id, message_thread_id, last_timeline_id_sent) \
-             SELECT g.id, d.id, d.chat_id, d.message_thread_id, \
-                    COALESCE($2, (SELECT MAX(t.id) FROM timeline_entries t WHERE t.alert_group_id = g.id), 0) \
+        let target: Option<(Uuid, i64, Option<i64>, i32, i32)> = sqlx::query_as(
+            "SELECT d.id, d.chat_id, d.message_thread_id, d.storm_threshold, d.storm_window_minutes \
              FROM alert_groups g \
              JOIN routes r ON r.id = g.route_id \
              JOIN destinations d ON d.id = r.destination_id AND d.enabled \
-             WHERE g.id = $1 AND g.status <> 'resolved' \
+             WHERE g.id = $1 AND g.status <> 'resolved'",
+        )
+        .bind(group_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some((destination_id, chat_id, message_thread_id, threshold, window_minutes)) = target else {
+            return Ok(());
+        };
+        let storm_id = storm::place(
+            conn,
+            &storm::Target {
+                destination_id,
+                chat_id,
+                message_thread_id,
+                threshold,
+                window_minutes,
+            },
+        )
+        .await?;
+        let inserted = sqlx::query(
+            "INSERT INTO group_messages (alert_group_id, destination_id, chat_id, message_thread_id, \
+               last_timeline_id_sent, storm_id, dirty) \
+             SELECT g.id, $3, $4, $5, \
+                    COALESCE($2, (SELECT MAX(t.id) FROM timeline_entries t WHERE t.alert_group_id = g.id), 0), \
+                    $6, $6 IS NULL \
+             FROM alert_groups g WHERE g.id = $1 \
              ON CONFLICT (alert_group_id, destination_id) DO NOTHING",
         )
         .bind(group_id)
         .bind(entry_id)
+        .bind(destination_id)
+        .bind(chat_id)
+        .bind(message_thread_id)
+        .bind(storm_id)
         .execute(&mut *conn)
         .await?
         .rows_affected();
@@ -55,6 +88,7 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
             return Ok(());
         }
     }
+    storm::touch(conn, group_id).await?;
     notify(conn).await
 }
 
@@ -92,6 +126,17 @@ pub async fn release_destination(conn: &mut PgConnection, destination_id: Uuid) 
            blocked = FALSE, attempts = 0, next_attempt_at = now(), updated_at = now() \
          FROM destinations d \
          WHERE d.id = $1 AND m.destination_id = d.id AND (m.blocked OR m.message_id IS NULL)",
+    )
+    .bind(destination_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE storms s SET \
+           chat_id = CASE WHEN s.message_id IS NULL THEN d.chat_id ELSE s.chat_id END, \
+           message_thread_id = CASE WHEN s.message_id IS NULL THEN d.message_thread_id ELSE s.message_thread_id END, \
+           blocked = FALSE, attempts = 0, next_attempt_at = now() \
+         FROM destinations d \
+         WHERE d.id = $1 AND s.destination_id = d.id AND NOT s.finished AND (s.blocked OR s.message_id IS NULL)",
     )
     .bind(destination_id)
     .execute(&mut *conn)

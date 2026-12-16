@@ -20,6 +20,8 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 
 import { paths } from 'src/routes/paths';
 
+import { fDateTime } from 'src/utils/format-time';
+
 import { useAuthContext } from 'src/auth/hooks';
 import {
   errorMessage,
@@ -45,11 +47,23 @@ type FormState = {
   chatId: string;
   messageThreadId: string;
   enabled: boolean;
+  stormThreshold: string;
+  stormWindowMinutes: string;
 };
 
-const EMPTY: FormState = { name: '', chatId: '', messageThreadId: '', enabled: true };
+const EMPTY: FormState = {
+  name: '',
+  chatId: '',
+  messageThreadId: '',
+  enabled: true,
+  stormThreshold: '10',
+  stormWindowMinutes: '5',
+};
 
 const isInteger = (value: string) => /^-?\d+$/.test(value.trim());
+
+const inRange = (value: string, min: number, max: number) =>
+  /^\d+$/.test(value.trim()) && Number(value) >= min && Number(value) <= max;
 
 export function DestinationListView() {
   const settings = useSettingsContext();
@@ -74,12 +88,18 @@ export function DestinationListView() {
             chatId: String(row.chatId),
             messageThreadId: row.messageThreadId === null ? '' : String(row.messageThreadId),
             enabled: row.enabled,
+            stormThreshold: String(row.stormThreshold),
+            stormWindowMinutes: String(row.stormWindowMinutes),
           }
     );
   };
 
   const formValid =
-    !!form.name.trim() && isInteger(form.chatId) && (form.messageThreadId.trim() === '' || isInteger(form.messageThreadId));
+    !!form.name.trim() &&
+    isInteger(form.chatId) &&
+    (form.messageThreadId.trim() === '' || isInteger(form.messageThreadId)) &&
+    inRange(form.stormThreshold, 0, 1000) &&
+    inRange(form.stormWindowMinutes, 1, 60);
 
   const save = async () => {
     if (!editing) return;
@@ -90,6 +110,8 @@ export function DestinationListView() {
         chatId: Number(form.chatId),
         messageThreadId: form.messageThreadId.trim() === '' ? null : Number(form.messageThreadId),
         enabled: form.enabled,
+        stormThreshold: Number(form.stormThreshold),
+        stormWindowMinutes: Number(form.stormWindowMinutes),
       });
       setEditing(null);
       mutate();
@@ -124,6 +146,11 @@ export function DestinationListView() {
         }}>
           <span>{row.name}</span>
           {!row.enabled && <Label>tắt</Label>}
+          {row.activeStorm && (
+            <Tooltip title={`Từ ${fDateTime(row.activeStorm.startedAt, 'dd/MM HH:mm')} · ${row.activeStorm.groupCount} nhóm trong tin tóm tắt`}>
+              <Label color="warning">Đang bão</Label>
+            </Tooltip>
+          )}
         </Stack>
       ),
     },
@@ -144,6 +171,13 @@ export function DestinationListView() {
       flex: 1,
       minWidth: 200,
       renderCell: ({ row }) => (row.routes.length ? row.routes.join(', ') : '—'),
+    },
+    {
+      field: 'stormThreshold',
+      headerName: 'Ngưỡng bão',
+      width: 140,
+      renderCell: ({ row }) =>
+        row.stormThreshold > 0 ? `${row.stormThreshold} nhóm / ${row.stormWindowMinutes} phút` : 'tắt',
     },
     {
       field: 'blockedMessages',
@@ -241,6 +275,24 @@ export function DestinationListView() {
               control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}
               label="Bật (tắt: nhóm mới không gửi tới đây, tin đã có vẫn được cập nhật)"
             />
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              <TextField
+                fullWidth
+                label="Ngưỡng bão (nhóm)"
+                value={form.stormThreshold}
+                onChange={(e) => setForm({ ...form, stormThreshold: e.target.value })}
+                error={!inRange(form.stormThreshold, 0, 1000)}
+                helperText="0 = tắt. Đạt ngưỡng thì nhóm mới tiếp theo gộp vào một tin tóm tắt bão."
+              />
+              <TextField
+                fullWidth
+                label="Trong (phút)"
+                value={form.stormWindowMinutes}
+                onChange={(e) => setForm({ ...form, stormWindowMinutes: e.target.value })}
+                error={!inRange(form.stormWindowMinutes, 1, 60)}
+                helperText="Cửa sổ đếm nhóm mới, 1–60 phút."
+              />
+            </Stack>
           </Stack>
         </DialogContent>
         <DialogActions>

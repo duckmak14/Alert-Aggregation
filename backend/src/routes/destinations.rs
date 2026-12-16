@@ -12,6 +12,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
+use sqlx::types::Json as DbJson;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -29,13 +30,23 @@ pub struct DestinationDto {
     routes: Vec<String>,
     /// Số tin đang bị chặn (lỗi 400/403) — Admin cần sửa rồi gửi thử.
     blocked_messages: i64,
+    /// Ngưỡng bão: >= chừng này nhóm mới trong `storm_window_minutes` phút → nhóm mới tiếp theo gộp vào tin tóm tắt. 0 = tắt.
+    storm_threshold: i32,
+    storm_window_minutes: i32,
+    /// Bão đang diễn ra: `{ id, startedAt, groupCount }`.
+    active_storm: Option<DbJson<Value>>,
 }
 
 const SELECT_DESTINATION: &str = "SELECT d.id, d.name, d.chat_id, d.message_thread_id, d.enabled, d.created_at, \
      d.updated_at, \
      COALESCE((SELECT array_agg(r.name ORDER BY r.is_default, r.position, r.name) FROM routes r \
                WHERE r.destination_id = d.id), '{}') AS routes, \
-     (SELECT COUNT(*) FROM group_messages m WHERE m.destination_id = d.id AND m.blocked) AS blocked_messages \
+     (SELECT COUNT(*) FROM group_messages m WHERE m.destination_id = d.id AND m.blocked) \
+       + (SELECT COUNT(*) FROM storms s WHERE s.destination_id = d.id AND s.blocked AND NOT s.finished) AS blocked_messages, \
+     d.storm_threshold, d.storm_window_minutes, \
+     (SELECT json_build_object('id', s.id, 'startedAt', s.started_at, \
+               'groupCount', (SELECT COUNT(*) FROM group_messages m WHERE m.storm_id = s.id)) \
+      FROM storms s WHERE s.destination_id = d.id AND s.ended_at IS NULL) AS active_storm \
      FROM destinations d";
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 
@@ -48,7 +59,7 @@ async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<DestinationDt
 }
 
 /// Trường tính toán: không phải thay đổi của người dùng.
-const AUDIT_IGNORED: [&str; 2] = ["routes", "blockedMessages"];
+const AUDIT_IGNORED: [&str; 3] = ["routes", "blockedMessages", "activeStorm"];
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<DestinationDto>>> {
     let items = sqlx::query_as(AssertSqlSafe(format!("{SELECT_DESTINATION} ORDER BY d.name")))
@@ -74,6 +85,8 @@ pub struct DestinationInput {
     #[serde(default, deserialize_with = "double_option")]
     message_thread_id: Option<Option<i64>>,
     enabled: Option<bool>,
+    storm_threshold: Option<i32>,
+    storm_window_minutes: Option<i32>,
 }
 
 fn validate_name(name: &str) -> AppResult<()> {
@@ -83,12 +96,26 @@ fn validate_name(name: &str) -> AppResult<()> {
     Ok(())
 }
 
+fn validate_storm(threshold: i32, window: i32) -> AppResult<(i32, i32)> {
+    if !(0..=1000).contains(&threshold) {
+        return Err(AppError::BadRequest("Ngưỡng bão từ 0 (tắt) đến 1000 nhóm.".to_owned()));
+    }
+    if !(1..=60).contains(&window) {
+        return Err(AppError::BadRequest("Cửa sổ đếm bão từ 1 đến 60 phút.".to_owned()));
+    }
+    Ok((threshold, window))
+}
+
 fn validate_thread(thread: Option<i64>) -> AppResult<Option<i64>> {
     match thread {
         Some(t) if t <= 0 => Err(AppError::BadRequest("message_thread_id phải là số dương.".to_owned())),
         other => Ok(other),
     }
 }
+
+/// Mặc định của migration `storm_summary`.
+const DEFAULT_STORM_THRESHOLD: i32 = 10;
+const DEFAULT_STORM_WINDOW_MINUTES: i32 = 5;
 
 pub async fn create(
     user: CurrentUser,
@@ -101,16 +128,25 @@ pub async fn create(
     let chat_id = body
         .chat_id
         .ok_or_else(|| AppError::BadRequest("Nhập chat_id.".to_owned()))?;
+    let (threshold, window) = validate_storm(
+        body.storm_threshold.unwrap_or(DEFAULT_STORM_THRESHOLD),
+        body.storm_window_minutes.unwrap_or(DEFAULT_STORM_WINDOW_MINUTES),
+    )?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
-    sqlx::query("INSERT INTO destinations (id, name, chat_id, message_thread_id, enabled) VALUES ($1, $2, $3, $4, $5)")
-        .bind(id)
-        .bind(&name)
-        .bind(chat_id)
-        .bind(validate_thread(body.message_thread_id.flatten())?)
-        .bind(body.enabled.unwrap_or(true))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO destinations (id, name, chat_id, message_thread_id, enabled, storm_threshold, storm_window_minutes) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(id)
+    .bind(&name)
+    .bind(chat_id)
+    .bind(validate_thread(body.message_thread_id.flatten())?)
+    .bind(body.enabled.unwrap_or(true))
+    .bind(threshold)
+    .bind(window)
+    .execute(&mut *tx)
+    .await?;
     let destination = fetch_one(&mut tx, id).await?;
     let entry = Entry::web(user.id, "destination.create", "destination", id, &destination.name).changes(audit::diff(
         None,
@@ -139,9 +175,14 @@ pub async fn update(
     let chat_id = body.chat_id.unwrap_or(current.chat_id);
     let thread = validate_thread(body.message_thread_id.unwrap_or(current.message_thread_id))?;
     let target_changed = chat_id != current.chat_id || thread != current.message_thread_id;
+    let (threshold, window) = validate_storm(
+        body.storm_threshold.unwrap_or(current.storm_threshold),
+        body.storm_window_minutes.unwrap_or(current.storm_window_minutes),
+    )?;
 
     sqlx::query(
-        "UPDATE destinations SET name = $2, chat_id = $3, message_thread_id = $4, enabled = $5, updated_at = now() \
+        "UPDATE destinations SET name = $2, chat_id = $3, message_thread_id = $4, enabled = $5, storm_threshold = $6, \
+           storm_window_minutes = $7, updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
@@ -149,10 +190,14 @@ pub async fn update(
     .bind(chat_id)
     .bind(thread)
     .bind(body.enabled.unwrap_or(current.enabled))
+    .bind(threshold)
+    .bind(window)
     .execute(&mut *tx)
     .await?;
     if target_changed {
-        // Sửa chat / topic sai: tin chưa gửi chuyển sang nơi mới, tin bị chặn được thử lại.
+        // Sửa chat / topic sai: tin chưa gửi chuyển sang nơi mới, tin bị chặn được thử lại. Bão đang mở kết thúc:
+        // nhóm mới sau đó tính lại từ đầu ở nơi mới.
+        messenger::storm::end_for_destination(&mut tx, id).await?;
         messenger::release_destination(&mut tx, id).await?;
     }
     let after = fetch_one(&mut tx, id).await?;

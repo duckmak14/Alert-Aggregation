@@ -58,6 +58,7 @@ const MESSAGE_STATE: Record<GroupMessage['state'], { text: string; color: 'succe
   pending: { text: 'đang chờ gửi', color: 'info' },
   failed: { text: 'lỗi, đang thử lại', color: 'warning' },
   blocked: { text: 'bị chặn — Admin cần sửa Destination', color: 'error' },
+  storm: { text: 'trong tin tóm tắt bão', color: 'warning' },
 };
 
 export function AlertDetailsView({ id }: { id: string }) {
@@ -229,6 +230,11 @@ export function AlertDetailsView({ id }: { id: string }) {
             <Card sx={{ mb: 3 }}>
               <CardHeader title="Telegram" />
               <Stack spacing={1.5} sx={{ p: 2.5 }}>
+                {group.stormId !== null && (
+                  <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                    Nhóm mở trong lúc bão cảnh báo: gửi trong tin tóm tắt bão, không có tin gốc riêng. Thao tác trên web.
+                  </Typography>
+                )}
                 {group.messages.map((m, index) => (
                   <Stack key={m.destinationId ?? `deleted-${index}`} spacing={0.5}>
                     <Stack direction="row" spacing={1} sx={{

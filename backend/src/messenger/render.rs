@@ -310,6 +310,151 @@ pub fn render_replies(entries: &[EntryView]) -> Vec<(String, i64)> {
     vec![(lines.join("\n"), last.id)]
 }
 
+/// Cơn bão (tin tóm tắt) cần dựng.
+pub struct StormView {
+    pub destination_name: String,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+/// Một nhóm trong bão.
+pub struct StormGroupView {
+    pub number: i64,
+    pub title: String,
+    pub status: String,
+    pub severity: String,
+    pub firing_count: i32,
+    pub snoozed_until: Option<DateTime<Utc>>,
+    pub owner_name: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Số dòng nhóm tối đa trong tin tóm tắt bão; còn lại "… và N nhóm khác".
+pub const MAX_STORM_LINES: usize = 20;
+
+/// Giờ Việt Nam, dạng `HH:mm`.
+fn local_clock(t: DateTime<Utc>) -> String {
+    t.with_timezone(&vn()).format("%H:%M").to_string()
+}
+
+fn severity_rank(severity: &str) -> u8 {
+    match severity {
+        "critical" => 0,
+        "warning" => 1,
+        "info" => 2,
+        _ => 1,
+    }
+}
+
+fn severity_icon(severity: &str) -> &'static str {
+    match severity {
+        "critical" => "🔥",
+        "warning" => "⚠️",
+        "info" => "ℹ️",
+        _ => "🚨",
+    }
+}
+
+fn storm_line(g: &StormGroupView) -> String {
+    let title: String = g.title.chars().take(80).collect();
+    let state = match g.status.as_str() {
+        "acknowledged" => match &g.owner_name {
+            Some(owner) => format!("ack bởi {}", escape(owner)),
+            None => "đã ack".to_owned(),
+        },
+        "snoozed" => match g.snoozed_until {
+            Some(t) => format!("snooze đến {}", local_clock(t)),
+            None => "snooze không hạn".to_owned(),
+        },
+        "resolved" => "đã resolve".to_owned(),
+        _ => format!("firing {}", g.firing_count.max(0)),
+    };
+    let icon = if g.status == "resolved" {
+        "✅"
+    } else {
+        severity_icon(&g.severity)
+    };
+    format!("{icon} <b>#{}</b> {} · {state}", g.number, escape(&title))
+}
+
+/// Tin tóm tắt bão: tiêu đề theo giai đoạn (đang bão / đã qua / xử lý xong), số nhóm, rồi tối đa `MAX_STORM_LINES` nhóm:
+/// nhóm đang mở trước (critical → warning → info, mới trước), sau đó nhóm đã resolve (mới trước).
+pub fn render_storm(s: &StormView, groups: &[StormGroupView]) -> String {
+    let open: Vec<&StormGroupView> = groups.iter().filter(|g| g.status != "resolved").collect();
+    let resolved = groups.len() - open.len();
+    let name = escape(&s.destination_name.chars().take(100).collect::<String>());
+    let header = match s.ended_at {
+        None => format!("🌪 <b>BÃO CẢNH BÁO</b> · {name}"),
+        Some(end) => {
+            let span = format!("{}–{}", local_clock(s.started_at), local_clock(end));
+            if open.is_empty() {
+                format!("✅ <b>BÃO ĐÃ XỬ LÝ XONG</b> · {name} · {span}")
+            } else {
+                format!("🌪 <b>BÃO ĐÃ QUA</b> · {name} · {span}")
+            }
+        }
+    };
+    let mut by_severity: Vec<String> = Vec::new();
+    for (sev, icon) in [("critical", "🔥"), ("warning", "⚠️"), ("info", "ℹ️")] {
+        let n = open
+            .iter()
+            .filter(|g| severity_rank(&g.severity) == severity_rank(sev))
+            .count();
+        if n > 0 {
+            by_severity.push(format!("{icon} {n}"));
+        }
+    }
+    let mut summary = format!(
+        "Từ {} · <b>{}</b> nhóm · đang mở <b>{}</b>",
+        local_time(s.started_at),
+        groups.len(),
+        open.len()
+    );
+    if !by_severity.is_empty() {
+        summary.push_str(&format!(" ({})", by_severity.join(" · ")));
+    }
+    if resolved > 0 {
+        summary.push_str(&format!(" · đã resolve {resolved}"));
+    }
+
+    let mut sorted: Vec<&StormGroupView> = groups.iter().collect();
+    sorted.sort_by(|a, b| {
+        let key = |g: &StormGroupView| {
+            (
+                g.status == "resolved",
+                if g.status == "resolved" {
+                    0
+                } else {
+                    severity_rank(&g.severity)
+                },
+            )
+        };
+        key(a)
+            .cmp(&key(b))
+            .then(b.created_at.cmp(&a.created_at))
+            .then(b.number.cmp(&a.number))
+    });
+
+    let mut lines = vec![header, summary, SEPARATOR.to_owned()];
+    // Chừa chỗ cho hai dòng cuối.
+    let mut used: usize = lines.iter().map(|l| l.len() + 1).sum::<usize>() + 160;
+    let mut shown = 0;
+    for g in sorted.iter().take(MAX_STORM_LINES) {
+        let line = storm_line(g);
+        if used + line.len() + 1 > MAX_LEN {
+            break;
+        }
+        used += line.len() + 1;
+        lines.push(line);
+        shown += 1;
+    }
+    if groups.len() > shown {
+        lines.push(format!("… và {} nhóm khác", groups.len() - shown));
+    }
+    lines.push("Các nhóm trong bão không có tin riêng: xem và thao tác trên web.".to_owned());
+    lines.join("\n")
+}
+
 /// Hash nội dung tin gốc: trùng với lần gửi trước thì không cần sửa tin.
 pub fn content_hash(text: &str) -> String {
     Sha256::digest(text.as_bytes())
@@ -584,6 +729,86 @@ mod tests {
                     up_to: 7
                 }
             ]
+        );
+    }
+
+    fn storm_group(number: i64, status: &str, severity: &str, minute: u32) -> StormGroupView {
+        StormGroupView {
+            number,
+            title: format!("Alert{number}"),
+            status: status.to_owned(),
+            severity: severity.to_owned(),
+            firing_count: 1,
+            snoozed_until: None,
+            owner_name: None,
+            created_at: format!("2026-12-15T07:{minute:02}:00Z").parse().unwrap(),
+        }
+    }
+
+    fn storm(ended: bool) -> StormView {
+        StormView {
+            destination_name: "ops <chat>".to_owned(),
+            started_at: "2026-12-15T07:02:00Z".parse().unwrap(),
+            ended_at: ended.then(|| "2026-12-15T07:31:00Z".parse().unwrap()),
+        }
+    }
+
+    #[test]
+    fn storm_orders_open_by_severity_then_newest_and_resolved_last() {
+        let groups = vec![
+            storm_group(1, "firing", "warning", 1),
+            storm_group(2, "resolved", "critical", 2),
+            storm_group(3, "firing", "critical", 3),
+            storm_group(4, "acknowledged", "critical", 5),
+            storm_group(5, "firing", "info", 6),
+        ];
+        let text = render_storm(&storm(false), &groups);
+        let order: Vec<usize> = ["#4</b>", "#3</b>", "#1</b>", "#5</b>", "#2</b>"]
+            .iter()
+            .map(|n| text.find(n).unwrap_or_else(|| panic!("thiếu {n}")))
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "thứ tự sai:\n{text}");
+        assert!(text.starts_with("🌪 <b>BÃO CẢNH BÁO</b> · ops &lt;chat&gt;"));
+        assert!(text.contains("<b>5</b> nhóm · đang mở <b>4</b> (🔥 2 · ⚠️ 1 · ℹ️ 1) · đã resolve 1"));
+        assert!(text.contains("Từ 15/12 14:02"));
+        assert!(text.contains("✅ <b>#2</b> Alert2 · đã resolve"));
+        assert!(text.contains("🔥 <b>#4</b> Alert4 · đã ack"));
+    }
+
+    #[test]
+    fn storm_headers_by_phase() {
+        let open = vec![storm_group(1, "firing", "critical", 1)];
+        let done = vec![storm_group(1, "resolved", "critical", 1)];
+        assert!(render_storm(&storm(true), &open).starts_with("🌪 <b>BÃO ĐÃ QUA</b> · ops &lt;chat&gt; · 14:02–14:31"));
+        assert!(render_storm(&storm(true), &done).starts_with("✅ <b>BÃO ĐÃ XỬ LÝ XONG</b>"));
+        // Chưa hết bão thì dù mọi nhóm đã resolve vẫn là "đang bão".
+        assert!(render_storm(&storm(false), &done).starts_with("🌪 <b>BÃO CẢNH BÁO</b>"));
+    }
+
+    #[test]
+    fn storm_caps_lines_and_length() {
+        let many: Vec<StormGroupView> = (1..=45)
+            .map(|n| storm_group(n, "firing", "critical", (n % 60) as u32))
+            .collect();
+        let text = render_storm(&storm(false), &many);
+        assert_eq!(text.matches("🔥 <b>#").count(), MAX_STORM_LINES);
+        assert!(text.contains("… và 25 nhóm khác"));
+
+        let mut long = storm_group(1, "firing", "critical", 1);
+        long.title = "x".repeat(5000);
+        let big: Vec<StormGroupView> = (0..20)
+            .map(|n| StormGroupView {
+                number: n,
+                ..storm_group(n, "firing", "critical", 1)
+            })
+            .collect();
+        let mut with_long = big;
+        with_long.push(long);
+        let text = render_storm(&storm(false), &with_long);
+        assert!(
+            text.chars().count() <= 4096 && text.len() <= MAX_LEN + 200,
+            "quá dài: {}",
+            text.len()
         );
     }
 }
