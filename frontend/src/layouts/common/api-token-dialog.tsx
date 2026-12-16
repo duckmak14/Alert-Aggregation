@@ -109,7 +109,7 @@ export default function ApiTokenDialog({ open, onClose }: Props) {
             {created && (
               <Alert severity="warning">
                 Token <b>{created.name}</b> chỉ hiện một lần. Chép ngay, đóng hộp thoại là không xem lại được.
-                <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 1 }}>
+                <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
                   <Typography
                     component="div"
                     variant="body2"
@@ -183,9 +183,9 @@ export default function ApiTokenDialog({ open, onClose }: Props) {
             {tokens.map((t) => {
               const expired = isExpired(t.expiresAt);
               return (
-                <Stack key={t.id} direction="row" alignItems="center" spacing={1.5}>
+                <Stack key={t.id} direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                       <Typography variant="subtitle2" noWrap>
                         {t.name}
                       </Typography>
