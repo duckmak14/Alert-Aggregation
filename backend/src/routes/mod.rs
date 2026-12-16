@@ -5,12 +5,13 @@ pub mod destinations;
 mod integrations;
 mod routing;
 mod snapshots;
+mod tokens;
 mod users;
 mod webhook;
 
 use crate::state::AppState;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use axum::Router;
 use tower::Layer;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -27,6 +28,8 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
             "/me/telegram-link",
             post(auth::create_telegram_link).delete(auth::delete_telegram_link),
         )
+        .route("/me/tokens", get(tokens::list).post(tokens::create))
+        .route("/me/tokens/{id}", delete(tokens::revoke))
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", patch(users::update))
         .route("/users/{id}/reset-password", post(users::reset_password))

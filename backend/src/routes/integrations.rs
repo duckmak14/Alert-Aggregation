@@ -139,7 +139,7 @@ pub async fn create(
     .await?;
 
     let integration = fetch_one(&mut tx, id, false).await?;
-    let entry = Entry::web(user.id, "integration.create", "integration", id, &integration.name).changes(audit::diff(
+    let entry = Entry::user(&user, "integration.create", "integration", id, &integration.name).changes(audit::diff(
         None,
         Some(&audit::json_of(&integration)),
         &AUDIT_IGNORED,
@@ -202,7 +202,7 @@ pub async fn update(
     .await?;
 
     let after = fetch_one(&mut tx, id, false).await?;
-    let entry = Entry::web(user.id, "integration.update", "integration", id, &after.name).changes(audit::diff(
+    let entry = Entry::user(&user, "integration.update", "integration", id, &after.name).changes(audit::diff(
         Some(&before),
         Some(&audit::json_of(&after)),
         &AUDIT_IGNORED,
@@ -230,13 +230,7 @@ pub async fn rotate_token(
     }
     let integration = fetch_one(&mut tx, id, false).await?;
     // Chỉ ghi là đã đổi token, không ghi giá trị.
-    let entry = Entry::web(
-        user.id,
-        "integration.rotate_token",
-        "integration",
-        id,
-        &integration.name,
-    );
+    let entry = Entry::user(&user, "integration.rotate_token", "integration", id, &integration.name);
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(Json(IntegrationWithToken { integration, token }))
@@ -254,7 +248,7 @@ pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): 
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("Không tìm thấy Integration.".to_owned()));
     }
-    let entry = Entry::web(user.id, "integration.delete", "integration", id, &current.name).changes(audit::diff(
+    let entry = Entry::user(&user, "integration.delete", "integration", id, &current.name).changes(audit::diff(
         Some(&audit::json_of(&current)),
         None,
         &AUDIT_IGNORED,

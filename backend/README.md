@@ -24,12 +24,14 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | GET | `/healthz` | probe |
 | GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch. Rule: `deploy/k8s/monitoring.yaml` |
 | POST | `/api/auth/login` | `{ email, password }` → `{ accessToken, user }` |
-| GET | `/api/auth/me` | Bearer JWT; có `telegramLinked`, `mustChangePassword` |
+| GET | `/api/auth/me` | Bearer JWT hoặc PAT; có `telegramLinked`, `mustChangePassword` |
 | POST | `/api/me/password` | `{ currentPassword, newPassword }` (≥ 10 ký tự) → `{ accessToken, user }`; các phiên khác bị đăng xuất |
 | GET / POST | `/api/users` | Admin. POST `{ email, displayName, roles }` → `{ user, temporaryPassword }` (mật khẩu tạm hiện một lần) |
 | PATCH | `/api/users/{id}` | Admin. `{ displayName?, roles?, disabled? }`; không khoá / hạ quyền Admin cuối cùng, không tự khoá mình |
 | GET | `/api/audit-log` | Admin. Lọc `actorId`, `targetType`, `targetId`, `action`, `from`, `to`, phân trang `page` / `pageSize` → `{ items, total }`. Thay đổi cấu hình / tài khoản và đăng nhập, giữ 365 ngày, không chứa bí mật |
-| POST | `/api/users/{id}/reset-password` | Admin. → `{ user, temporaryPassword }`; đăng xuất mọi phiên của người đó |
+| POST | `/api/users/{id}/reset-password` | Admin. → `{ user, temporaryPassword }`; đăng xuất mọi phiên và thu hồi mọi PAT của người đó |
+| GET / POST | `/api/me/tokens` | PAT của chính mình (cần đăng nhập bằng mật khẩu, không dùng PAT). GET: token còn hiệu lực + hết hạn trong 30 ngày `{ id, name, prefix, scope, createdAt, expiresAt, lastUsedAt }`; POST `{ name, scope: read\|write, expiresInDays: 30\|90\|365 }` → như trên + `token` (bản rõ một lần). Tối đa 10 token còn hiệu lực |
+| DELETE | `/api/me/tokens/{id}` | Thu hồi PAT của chính mình → 204 |
 | POST / DELETE | `/api/me/telegram-link` | POST: tạo mã liên kết một lần `{ code, expiresAt, botUsername }` (cần `Telegram__Actions=true`); DELETE: gỡ liên kết |
 | POST | `/api/webhook/alertmanager` | Bearer **token của Integration**, payload webhook chuẩn (v4). Lưu snapshot rồi trả **202**; worker xử lý sau |
 | GET | `/api/alert-groups` | lọc `status` (`open` mặc định, `all`, hoặc danh sách), `severity`, `routeId`, `integrationId`, `q`, `page`, `pageSize` |
@@ -47,6 +49,19 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | GET / POST | `/api/destinations` | GET khi đăng nhập; POST (Admin) `{ name, chatId, messageThreadId?, enabled?, stormThreshold?, stormWindowMinutes? }`; trả thêm `activeStorm` |
 | PATCH / DELETE | `/api/destinations/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
 | POST | `/api/destinations/{id}/test` | Admin, gửi tin thử ngay (cần `Telegram__BotToken`), thành công thì mở lại tin bị chặn |
+
+### Gọi API bằng Personal Access Token
+
+Tạo token ở menu tài khoản → **Token API** trên web, rồi gửi như JWT:
+
+```bash
+curl -H "Authorization: Bearer $AA_TOKEN" http://<backend>/api/alert-groups?status=open
+curl -X POST -H "Authorization: Bearer $AA_TOKEN" http://<backend>/api/alert-groups/<id>/ack   # cần token Đọc và ghi
+```
+
+Token có quyền như chủ token (Admin thì sửa được cấu hình). Token `read` chỉ gọi được GET (method khác → 403). PAT không
+dùng được cho `/api/me/*` và `/api/users*` (403). Hết hạn, bị thu hồi hoặc chủ bị khoá → 401. Thao tác cấu hình bằng PAT
+ghi Audit log `source = api`. Không đưa token vào URL hay log.
 
 ## Telegram (L1 giai đoạn 2 "Shadow", giai đoạn 3 "Act")
 

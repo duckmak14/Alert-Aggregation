@@ -141,6 +141,23 @@ export type TelegramLinkCode = {
   botUsername: string | null;
 };
 
+/** Personal Access Token của chính mình (`/api/me/tokens`). */
+export type ApiTokenScope = 'read' | 'write';
+
+export type ApiToken = {
+  id: string;
+  name: string;
+  /** 12 ký tự đầu, ví dụ `pat_ab12cd34`. */
+  prefix: string;
+  scope: ApiTokenScope;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+};
+
+/** Token vừa tạo: `token` là bản rõ, chỉ trả đúng một lần. */
+export type CreatedApiToken = ApiToken & { token: string };
+
 export type Destination = {
   id: string;
   name: string;
@@ -210,7 +227,8 @@ export type AuditEntry = {
   actorId: string | null;
   /** Email người làm, chép lúc ghi. */
   actorLabel: string;
-  source: 'web' | 'telegram';
+  /** `api`: làm bằng Personal Access Token (`changes.tokenId`). */
+  source: 'web' | 'telegram' | 'api';
   action: string;
   targetType: string;
   targetId: string | null;

@@ -1,11 +1,11 @@
-//! JWT (HS256) cho người dùng giao diện, token webhook cho nguồn Alertmanager.
+//! JWT (HS256) cho người dùng giao diện, Personal Access Token cho script, token webhook cho nguồn Alertmanager.
 use crate::config::JwtConfig;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method};
 use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -93,10 +93,30 @@ pub fn generate_token() -> String {
 
 // ----------------------------------------------------------------------
 
+/// Personal Access Token: "pat_" + 64 ký tự hex. Xem design/plans/personal-access-token.md.
+pub const PAT_PREFIX: &str = "pat_";
+/// Số ký tự đầu của PAT lưu lại để người dùng nhận ra token trong danh sách.
+pub const PAT_DISPLAY_LEN: usize = 12;
+
+pub fn generate_pat() -> String {
+    format!("{PAT_PREFIX}{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// Token `read` chỉ được đọc (GET / HEAD); `write` được mọi method.
+pub fn scope_allows(scope: &str, method: &Method) -> bool {
+    scope == "write" || method == Method::GET || method == Method::HEAD
+}
+
+fn interactive_only() -> AppError {
+    AppError::Denied("Thao tác này cần đăng nhập bằng mật khẩu, không dùng được Token API.".to_owned())
+}
+
 /// Người dùng đang đăng nhập và đã đổi mật khẩu tạm (nếu có). Thêm vào tham số handler để bắt buộc đăng nhập.
 pub struct CurrentUser {
     pub id: Uuid,
     pub roles: Vec<String>,
+    /// `Some`: request dùng Personal Access Token này thay cho JWT.
+    pub token_id: Option<Uuid>,
 }
 
 impl CurrentUser {
@@ -107,6 +127,14 @@ impl CurrentUser {
             Err(AppError::Forbidden)
         }
     }
+
+    /// Việc của chính tài khoản (mật khẩu, Telegram, PAT, người dùng): chỉ phiên đăng nhập thật, không PAT.
+    pub fn require_interactive(&self) -> AppResult<()> {
+        match self.token_id {
+            None => Ok(()),
+            Some(_) => Err(interactive_only()),
+        }
+    }
 }
 
 /// Người dùng đang đăng nhập, kể cả khi còn phải đổi mật khẩu tạm. Chỉ dùng cho `/auth/me` và `/me/password`.
@@ -114,6 +142,71 @@ pub struct SessionUser {
     pub id: Uuid,
     pub roles: Vec<String>,
     pub must_change_password: bool,
+    pub token_id: Option<Uuid>,
+}
+
+impl SessionUser {
+    pub fn require_interactive(&self) -> AppResult<()> {
+        match self.token_id {
+            None => Ok(()),
+            Some(_) => Err(interactive_only()),
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PatRow {
+    id: Uuid,
+    user_id: Uuid,
+    scope: String,
+    usable: bool,
+    touch: bool,
+    roles: Vec<String>,
+    disabled: bool,
+    must_change_password: bool,
+}
+
+/// PAT: tra theo SHA-256. Quyền lấy từ chủ token trong DB, như JWT.
+async fn pat_session(token: &str, method: &Method, state: &AppState) -> AppResult<SessionUser> {
+    let invalid = || AppError::Unauthorized("Token API không hợp lệ, đã hết hạn hoặc đã bị thu hồi.".to_owned());
+    let row: PatRow = sqlx::query_as(
+        "SELECT t.id, t.user_id, t.scope, t.revoked_at IS NULL AND t.expires_at > now() AS usable, \
+           t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute' AS touch, \
+           u.roles, u.disabled_at IS NOT NULL AS disabled, u.must_change_password \
+         FROM personal_access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1",
+    )
+    .bind(hash_token(token))
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(invalid)?;
+    if !row.usable {
+        return Err(invalid());
+    }
+    if row.disabled {
+        return Err(AppError::Unauthorized("Tài khoản đã bị khoá.".to_owned()));
+    }
+    // Chỉ xảy ra khi Admin đặt lại mật khẩu, mà việc đó đã thu hồi mọi token: chặn thêm cho chắc.
+    if row.must_change_password {
+        return Err(invalid());
+    }
+    if !scope_allows(&row.scope, method) {
+        return Err(AppError::Denied("Token chỉ có quyền đọc.".to_owned()));
+    }
+    if row.touch {
+        let result = sqlx::query("UPDATE personal_access_tokens SET last_used_at = now() WHERE id = $1")
+            .bind(row.id)
+            .execute(&state.pool)
+            .await;
+        if let Err(error) = result {
+            tracing::warn!(error = %error, token = %row.id, "không cập nhật được lần dùng cuối của Token API");
+        }
+    }
+    Ok(SessionUser {
+        id: row.user_id,
+        roles: row.roles,
+        must_change_password: false,
+        token_id: Some(row.id),
+    })
 }
 
 #[derive(sqlx::FromRow)]
@@ -131,6 +224,9 @@ impl FromRequestParts<AppState> for SessionUser {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let token = bearer(&parts.headers).ok_or_else(|| AppError::Unauthorized("Chưa đăng nhập.".to_owned()))?;
+        if token.starts_with(PAT_PREFIX) {
+            return pat_session(token, &parts.method, state).await;
+        }
         let claims = state.jwt.decode(token)?;
         let row: SessionRow = sqlx::query_as(
             "SELECT roles, disabled_at IS NOT NULL AS disabled, must_change_password, tokens_valid_after \
@@ -152,6 +248,7 @@ impl FromRequestParts<AppState> for SessionUser {
             id: claims.sub,
             roles: row.roles,
             must_change_password: row.must_change_password,
+            token_id: None,
         })
     }
 }
@@ -167,6 +264,7 @@ impl FromRequestParts<AppState> for CurrentUser {
         Ok(Self {
             id: session.id,
             roles: session.roles,
+            token_id: session.token_id,
         })
     }
 }
@@ -195,6 +293,24 @@ mod tests {
         let next: DateTime<Utc> = "2026-12-15T03:00:01Z".parse().unwrap();
         assert!(session_revoked(s, Some(next)));
         assert!(!session_revoked(s + 1, Some(next)));
+    }
+
+    #[test]
+    fn pat_shape_and_scope() {
+        let a = generate_pat();
+        assert!(a.starts_with(PAT_PREFIX));
+        assert_eq!(a.len(), PAT_PREFIX.len() + 64);
+        assert!(a[PAT_PREFIX.len()..].chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, generate_pat());
+        // Không trùng tiền tố với token Integration: extractor phân biệt PAT / JWT theo tiền tố.
+        assert!(!generate_token().starts_with(PAT_PREFIX));
+
+        assert!(scope_allows("read", &Method::GET));
+        assert!(scope_allows("read", &Method::HEAD));
+        for m in [Method::POST, Method::PATCH, Method::PUT, Method::DELETE] {
+            assert!(!scope_allows("read", &m), "{m}");
+            assert!(scope_allows("write", &m), "{m}");
+        }
     }
 
     const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";

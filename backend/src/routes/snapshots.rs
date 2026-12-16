@@ -120,7 +120,7 @@ pub async fn replay(
         .bind(CHANNEL)
         .execute(&mut *tx)
         .await?;
-    let entry = Entry::web(user.id, "snapshot.replay", "snapshot", id, format!("#{id}"));
+    let entry = Entry::user(&user, "snapshot.replay", "snapshot", id, format!("#{id}"));
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     let snapshot = sqlx::query_as(AssertSqlSafe(format!("{SELECT_SNAPSHOT} WHERE s.id = $1")))

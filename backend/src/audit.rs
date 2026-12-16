@@ -3,6 +3,7 @@
 //! - Ghi bằng `record` trong **cùng transaction** với thay đổi: rollback thì không có dòng nhật ký, và ngược lại.
 //! - `changes` tính bằng `diff` từ JSON của DTO (tên trường camelCase như API). Không bao giờ chứa bí mật (`SECRET_KEYS`).
 //! - Thao tác trên Alert Group không ghi ở đây: `timeline_entries` đã có người làm và nguồn.
+use crate::auth::CurrentUser;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sqlx::PgConnection;
@@ -36,9 +37,27 @@ pub struct Entry {
     pub target_id: Option<String>,
     pub target_label: Option<String>,
     pub changes: Value,
+    /// Làm bằng Personal Access Token: `record` thêm `tokenId` vào `changes`.
+    pub token_id: Option<Uuid>,
 }
 
 impl Entry {
+    /// Thao tác của người dùng đang gọi API: nguồn `web` (JWT) hoặc `api` (Personal Access Token).
+    pub fn user(
+        user: &CurrentUser,
+        action: &'static str,
+        target_type: &'static str,
+        target_id: impl ToString,
+        target_label: impl Into<String>,
+    ) -> Self {
+        let mut entry = Self::web(user.id, action, target_type, target_id, target_label);
+        if user.token_id.is_some() {
+            entry.source = "api";
+            entry.token_id = user.token_id;
+        }
+        entry
+    }
+
     /// Thao tác của người dùng `actor`, nguồn `web` (đổi bằng `via`).
     pub fn web(
         actor: Uuid,
@@ -56,6 +75,7 @@ impl Entry {
             target_id: Some(target_id.to_string()),
             target_label: Some(target_label.into()),
             changes: json!({}),
+            token_id: None,
         }
     }
 
@@ -72,6 +92,7 @@ impl Entry {
 }
 
 pub async fn record(conn: &mut PgConnection, entry: &Entry) -> sqlx::Result<()> {
+    let changes = with_token(&entry.changes, entry.token_id);
     sqlx::query(
         "INSERT INTO audit_log (actor_id, actor_label, source, action, target_type, target_id, target_label, changes) \
          VALUES ($1, COALESCE($2, (SELECT email FROM users WHERE id = $1), ''), $3, $4, $5, $6, $7, $8)",
@@ -83,10 +104,20 @@ pub async fn record(conn: &mut PgConnection, entry: &Entry) -> sqlx::Result<()> 
     .bind(entry.target_type)
     .bind(&entry.target_id)
     .bind(&entry.target_label)
-    .bind(&entry.changes)
+    .bind(&changes)
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// `changes` kèm `tokenId: { to }` (chỉ định danh, không phải bí mật) khi làm bằng Personal Access Token; giữ dạng
+/// `{ from?, to? }` như mọi trường khác để màn Nhật ký hiện được.
+fn with_token(changes: &Value, token_id: Option<Uuid>) -> Value {
+    let mut changes = changes.clone();
+    if let (Some(id), Some(map)) = (token_id, changes.as_object_mut()) {
+        map.insert("tokenId".to_owned(), json!({ "to": id }));
+    }
+    changes
 }
 
 /// JSON của một DTO để đưa vào `diff`.
@@ -154,6 +185,17 @@ mod tests {
         let value = json!({ "id": 7, "name": "r", "destinationId": null, "createdAt": "t" });
         assert_eq!(diff(None, Some(&value), &[]), json!({ "name": { "to": "r" } }));
         assert_eq!(diff(Some(&value), None, &[]), json!({ "name": { "from": "r" } }));
+    }
+
+    #[test]
+    fn token_id_added_only_for_pat() {
+        let changes = json!({ "name": { "to": "r" } });
+        assert_eq!(with_token(&changes, None), changes);
+        let id = Uuid::nil();
+        assert_eq!(
+            with_token(&changes, Some(id)),
+            json!({ "name": { "to": "r" }, "tokenId": { "to": "00000000-0000-0000-0000-000000000000" } })
+        );
     }
 
     #[test]

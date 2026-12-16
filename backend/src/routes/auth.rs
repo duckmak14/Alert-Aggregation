@@ -128,6 +128,7 @@ async fn audit_login(state: &AppState, user_id: Option<Uuid>, email: &str, reaso
         target_id: user_id.map(|id| id.to_string()),
         target_label: Some(email),
         changes: reason.map_or_else(|| json!({}), |r| json!({ "reason": r })),
+        token_id: None,
     };
     let result = async {
         let mut conn = state.pool.acquire().await?;
@@ -162,6 +163,7 @@ pub async fn change_password(
     State(state): State<AppState>,
     Json(body): Json<ChangePassword>,
 ) -> AppResult<Json<LoginResponse>> {
+    current.require_interactive()?;
     let user: UserRecord = sqlx::query_as(AssertSqlSafe(format!("{SELECT_USER} WHERE id = $1")))
         .bind(current.id)
         .fetch_one(&state.pool)
@@ -220,6 +222,7 @@ pub async fn create_telegram_link(
     current: CurrentUser,
     State(state): State<AppState>,
 ) -> AppResult<Json<TelegramLinkCode>> {
+    current.require_interactive()?;
     let telegram = match (&state.telegram, state.telegram_actions) {
         (Some(t), true) => t.clone(),
         _ => {
@@ -254,6 +257,7 @@ pub async fn create_telegram_link(
 
 /// Gỡ liên kết Telegram của chính mình.
 pub async fn delete_telegram_link(current: CurrentUser, State(state): State<AppState>) -> AppResult<StatusCode> {
+    current.require_interactive()?;
     let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE users SET telegram_user_id = NULL WHERE id = $1")
         .bind(current.id)
