@@ -43,6 +43,10 @@ export const endpoints = {
     password: '/api/me/password',
     login: '/api/auth/login',
   },
+  tokens: {
+    list: '/api/me/tokens',
+    revoke: (id: string) => `/api/me/tokens/${id}`,
+  },
   alertGroups: {
     list: '/api/alert-groups',
     summary: '/api/alert-groups/summary',

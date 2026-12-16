@@ -55,6 +55,7 @@ async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<UserAdminDto>
 }
 
 pub async fn list(current: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<UserAdminDto>>> {
+    current.require_interactive()?;
     current.require_admin()?;
     let items = sqlx::query_as(AssertSqlSafe(format!(
         "{SELECT_USER} ORDER BY disabled_at IS NOT NULL, email"
@@ -77,6 +78,7 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<CreateUser>,
 ) -> AppResult<Json<WithTemporaryPassword>> {
+    current.require_interactive()?;
     current.require_admin()?;
     let email = normalize_email(&body.email).map_err(bad)?;
     let display_name = normalize_name(&body.display_name).map_err(bad)?;
@@ -133,6 +135,7 @@ pub async fn update(
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateUser>,
 ) -> AppResult<Json<UserAdminDto>> {
+    current.require_interactive()?;
     current.require_admin()?;
     let display_name = body
         .display_name
@@ -191,12 +194,13 @@ pub async fn update(
     Ok(Json(user))
 }
 
-/// Đặt lại mật khẩu: mật khẩu tạm mới, bắt đổi ở lần đăng nhập sau, đăng xuất mọi phiên của người đó.
+/// Đặt lại mật khẩu: mật khẩu tạm mới, bắt đổi ở lần đăng nhập sau, đăng xuất mọi phiên và thu hồi mọi PAT của người đó.
 pub async fn reset_password(
     current: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<WithTemporaryPassword>> {
+    current.require_interactive()?;
     current.require_admin()?;
     if current.id == id {
         return Err(bad("Đổi mật khẩu của chính mình ở menu tài khoản → Đổi mật khẩu."));
@@ -217,9 +221,17 @@ pub async fn reset_password(
     if updated.rows_affected() == 0 {
         return Err(AppError::NotFound("Không tìm thấy người dùng.".to_owned()));
     }
+    // Tài khoản có thể đã lộ: thu hồi luôn mọi Personal Access Token của người đó.
+    let revoked_tokens =
+        sqlx::query("UPDATE personal_access_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
     let user = fetch_one(&mut tx, id).await?;
     // Chỉ ghi là đã đặt lại, không ghi mật khẩu tạm.
-    let entry = Entry::web(current.id, "user.reset_password", "user", id, &user.email);
+    let entry = Entry::web(current.id, "user.reset_password", "user", id, &user.email)
+        .changes(serde_json::json!({ "revokedTokens": { "to": revoked_tokens } }));
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     tracing::info!(actor = %current.id, user = %id, "Admin đặt lại mật khẩu");

@@ -24,6 +24,14 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'auth.change_password': 'Đổi mật khẩu',
   'telegram.link': 'Liên kết Telegram',
   'telegram.unlink': 'Gỡ liên kết Telegram',
+  'pat.create': 'Tạo Token API',
+  'pat.revoke': 'Thu hồi Token API',
+};
+
+/** Nguồn khác `web`: ghi chú dưới tên người làm. */
+export const AUDIT_SOURCES: Record<string, string> = {
+  telegram: 'qua Telegram',
+  api: 'qua Token API',
 };
 
 export const AUDIT_TARGET_TYPES: Record<string, string> = {
@@ -32,6 +40,7 @@ export const AUDIT_TARGET_TYPES: Record<string, string> = {
   destination: 'Destination',
   snapshot: 'Snapshot',
   user: 'Tài khoản',
+  token: 'Token API',
 };
 
 const LOGIN_FAILED_REASONS: Record<string, string> = {

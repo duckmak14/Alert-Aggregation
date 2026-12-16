@@ -148,7 +148,7 @@ pub async fn create(
     .execute(&mut *tx)
     .await?;
     let destination = fetch_one(&mut tx, id).await?;
-    let entry = Entry::web(user.id, "destination.create", "destination", id, &destination.name).changes(audit::diff(
+    let entry = Entry::user(&user, "destination.create", "destination", id, &destination.name).changes(audit::diff(
         None,
         Some(&audit::json_of(&destination)),
         &AUDIT_IGNORED,
@@ -201,7 +201,7 @@ pub async fn update(
         messenger::release_destination(&mut tx, id).await?;
     }
     let after = fetch_one(&mut tx, id).await?;
-    let entry = Entry::web(user.id, "destination.update", "destination", id, &after.name).changes(audit::diff(
+    let entry = Entry::user(&user, "destination.update", "destination", id, &after.name).changes(audit::diff(
         Some(&before),
         Some(&audit::json_of(&after)),
         &AUDIT_IGNORED,
@@ -226,7 +226,7 @@ pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): 
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    let entry = Entry::web(user.id, "destination.delete", "destination", id, &current.name).changes(audit::diff(
+    let entry = Entry::user(&user, "destination.delete", "destination", id, &current.name).changes(audit::diff(
         Some(&audit::json_of(&current)),
         None,
         &AUDIT_IGNORED,
@@ -259,7 +259,7 @@ pub async fn test(user: CurrentUser, State(state): State<AppState>, Path(id): Pa
     let mut tx = state.pool.begin().await?;
     groups::lock(&mut tx).await?;
     messenger::release_destination(&mut tx, id).await?;
-    let entry = Entry::web(user.id, "destination.test", "destination", id, &destination.name);
+    let entry = Entry::user(&user, "destination.test", "destination", id, &destination.name);
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(Json(json!({ "messageId": message_id })))

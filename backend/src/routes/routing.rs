@@ -183,7 +183,7 @@ pub async fn create(
     .execute(&mut *tx)
     .await?;
     let route = fetch_one(&mut tx, id, false).await?;
-    let entry = Entry::web(user.id, "route.create", "route", id, &route.name).changes(audit::diff(
+    let entry = Entry::user(&user, "route.create", "route", id, &route.name).changes(audit::diff(
         None,
         Some(&audit::json_of(&route)),
         &AUDIT_IGNORED,
@@ -257,7 +257,7 @@ pub async fn update(
         tracing::info!(route = %id, attached, "gán Destination cho Route");
     }
     let after = fetch_one(&mut tx, id, false).await?;
-    let entry = Entry::web(user.id, "route.update", "route", id, &after.name).changes(audit::diff(
+    let entry = Entry::user(&user, "route.update", "route", id, &after.name).changes(audit::diff(
         Some(&before),
         Some(&audit::json_of(&after)),
         &AUDIT_IGNORED,
@@ -282,7 +282,7 @@ pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): 
     if result.rows_affected() == 0 {
         return Err(not_found());
     }
-    let entry = Entry::web(user.id, "route.delete", "route", id, &current.name).changes(audit::diff(
+    let entry = Entry::user(&user, "route.delete", "route", id, &current.name).changes(audit::diff(
         Some(&audit::json_of(&current)),
         None,
         &AUDIT_IGNORED,

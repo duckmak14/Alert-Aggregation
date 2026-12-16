@@ -30,7 +30,13 @@ import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
 import type { AuditEntry } from 'src/types/alerting';
 
-import { auditActionLabel, formatAuditValue, AUDIT_TARGET_TYPES, summarizeAuditChanges } from '../labels';
+import {
+  AUDIT_SOURCES,
+  auditActionLabel,
+  formatAuditValue,
+  AUDIT_TARGET_TYPES,
+  summarizeAuditChanges,
+} from '../labels';
 
 // ----------------------------------------------------------------------
 
@@ -77,9 +83,9 @@ export function AuditLogView() {
       renderCell: ({ row }) => (
         <Stack sx={{ py: 0.5 }}>
           <Typography variant="body2">{row.actorLabel || '—'}</Typography>
-          {row.source === 'telegram' && (
+          {AUDIT_SOURCES[row.source] && (
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              qua Telegram
+              {AUDIT_SOURCES[row.source]}
             </Typography>
           )}
         </Stack>
@@ -226,7 +232,7 @@ export function AuditLogView() {
             <Stack spacing={1.5}>
               <Typography variant="body2">
                 {fDateTime(viewing.at)} · {viewing.actorLabel || '—'}
-                {viewing.source === 'telegram' && ' (qua Telegram)'}
+                {AUDIT_SOURCES[viewing.source] && ` (${AUDIT_SOURCES[viewing.source]})`}
               </Typography>
               <Typography variant="body2">
                 {AUDIT_TARGET_TYPES[viewing.targetType] ?? viewing.targetType}: <b>{viewing.targetLabel ?? '—'}</b>

@@ -6,6 +6,7 @@ import type {
   Page,
   Route,
   Summary,
+  ApiToken,
   Snapshot,
   UserAdmin,
   AlertGroup,
@@ -13,6 +14,8 @@ import type {
   Destination,
   Integration,
   GroupCommand,
+  ApiTokenScope,
+  CreatedApiToken,
   RouteTestResult,
   TelegramLinkCode,
   AlertGroupDetails,
@@ -213,6 +216,29 @@ export async function createTelegramLink() {
 
 export async function deleteTelegramLink() {
   await axios.delete(endpoints.auth.telegramLink);
+}
+
+// ----------------------------------------------------------------------
+// Personal Access Token của chính mình (gọi API từ script).
+
+export type ApiTokenInput = { name: string; scope: ApiTokenScope; expiresInDays: number };
+
+/** Chỉ tải khi `enabled` (hộp thoại đang mở). */
+export function useApiTokens(enabled: boolean) {
+  const { data, isLoading, error, mutate } = useSWR<ApiToken[]>(
+    enabled ? endpoints.tokens.list : null,
+    fetcher
+  );
+  return { tokens: data ?? [], isLoading, error, mutate };
+}
+
+export async function createApiToken(input: ApiTokenInput) {
+  const res = await axios.post<CreatedApiToken>(endpoints.tokens.list, input);
+  return res.data;
+}
+
+export async function revokeApiToken(id: string) {
+  await axios.delete(endpoints.tokens.revoke(id));
 }
 
 // ----------------------------------------------------------------------

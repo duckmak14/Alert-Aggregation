@@ -9,6 +9,8 @@ pub enum AppError {
     BadRequest(String),
     Unauthorized(String),
     Forbidden,
+    /// 403 với thông báo riêng (ví dụ token chỉ đọc).
+    Denied(String),
     NotFound(String),
     Conflict(String),
     /// Còn mật khẩu tạm: mọi API trừ `/auth/me`, `/me/password` trả 403 với `code` để frontend chuyển màn đổi mật khẩu.
@@ -27,6 +29,7 @@ impl IntoResponse for AppError {
                 StatusCode::FORBIDDEN,
                 "Bạn không có quyền thực hiện thao tác này.".to_owned(),
             ),
+            AppError::Denied(m) => (StatusCode::FORBIDDEN, m),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             AppError::Conflict(m) => (StatusCode::CONFLICT, m),
             AppError::MustChangePassword => {
