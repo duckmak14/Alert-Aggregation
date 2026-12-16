@@ -139,7 +139,7 @@ export function DestinationListView() {
     {
       field: 'name',
       headerName: 'Destination',
-      width: 220,
+      width: 190,
       renderCell: ({ row }) => (
         <Stack direction="row" spacing={1} sx={{
           alignItems: "center"
@@ -157,7 +157,7 @@ export function DestinationListView() {
     {
       field: 'chatId',
       headerName: 'Chat / topic',
-      width: 220,
+      width: 170,
       renderCell: ({ row }) => (
         <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
           {row.chatId}
@@ -169,20 +169,20 @@ export function DestinationListView() {
       field: 'routes',
       headerName: 'Route dùng',
       flex: 1,
-      minWidth: 200,
+      minWidth: 150,
       renderCell: ({ row }) => (row.routes.length ? row.routes.join(', ') : '—'),
     },
     {
       field: 'stormThreshold',
       headerName: 'Ngưỡng bão',
-      width: 140,
+      width: 130,
       renderCell: ({ row }) =>
         row.stormThreshold > 0 ? `${row.stormThreshold} nhóm / ${row.stormWindowMinutes} phút` : 'tắt',
     },
     {
       field: 'blockedMessages',
       headerName: 'Tin bị chặn',
-      width: 120,
+      width: 100,
       renderCell: ({ row }) =>
         row.blockedMessages > 0 ? <Label color="error">{row.blockedMessages}</Label> : '0',
     },
