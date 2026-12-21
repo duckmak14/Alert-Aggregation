@@ -81,6 +81,13 @@ export const endpoints = {
     resetPassword: (id: string) => `/api/users/${id}/reset-password`,
     resetTotp: (id: string) => `/api/users/${id}/reset-totp`,
   },
+  oncall: {
+    schedules: '/api/oncall/schedules',
+    schedule: (id: string) => `/api/oncall/schedules/${id}`,
+    shifts: (id: string) => `/api/oncall/schedules/${id}/shifts`,
+    overrides: (id: string) => `/api/oncall/schedules/${id}/overrides`,
+    override: (id: string) => `/api/oncall/overrides/${id}`,
+  },
   destinations: {
     list: '/api/destinations',
     details: (id: string) => `/api/destinations/${id}`,

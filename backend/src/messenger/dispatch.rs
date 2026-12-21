@@ -85,6 +85,7 @@ struct GroupRow {
     route_name: Option<String>,
     owner_name: Option<String>,
     resolver_name: Option<String>,
+    oncall_name: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -174,7 +175,9 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         "SELECT g.number, g.title, g.status, g.severity, g.resolved_by, g.snoozed_until, g.firing_count, \
                 r.name AS route_name, u.display_name AS owner_name, \
                 (SELECT ru.display_name FROM timeline_entries t JOIN users ru ON ru.id = t.actor_id \
-                 WHERE t.alert_group_id = g.id AND t.kind = 'resolved' ORDER BY t.id DESC LIMIT 1) AS resolver_name \
+                 WHERE t.alert_group_id = g.id AND t.kind = 'resolved' ORDER BY t.id DESC LIMIT 1) AS resolver_name, \
+                (SELECT ou.display_name FROM oncall_schedules s JOIN users ou ON ou.id = s.current_user_id \
+                 WHERE s.id = r.oncall_schedule_id) AS oncall_name \
          FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id \
          WHERE g.id = $1",
     )
@@ -213,6 +216,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         route_name: group.route_name,
         owner_name: group.owner_name,
         resolver_name: group.resolver_name,
+        oncall_name: group.oncall_name,
     };
     let alerts: Vec<AlertView> = alerts
         .into_iter()

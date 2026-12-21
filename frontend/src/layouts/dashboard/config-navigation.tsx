@@ -29,6 +29,11 @@ export function useNavData() {
             path: paths.dashboard.alerts.root,
             icon: icon('solar:bell-bing-bold-duotone'),
           },
+          {
+            title: 'Lịch trực',
+            path: paths.dashboard.oncall,
+            icon: icon('solar:calendar-bold-duotone'),
+          },
         ],
       },
       {

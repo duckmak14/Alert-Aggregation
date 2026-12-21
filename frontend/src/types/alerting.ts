@@ -76,6 +76,17 @@ export type AlertGroupDetails = AlertGroup & {
   messages: GroupMessage[];
   /** Nhóm nằm trong bão cảnh báo: gửi trong tin tóm tắt, không có tin gốc riêng. */
   stormId: number | null;
+  /** Người đang trực theo lịch của Route; chỉ có khi nhóm chưa resolve và Route gắn lịch. */
+  oncall: GroupOncall | null;
+};
+
+export type GroupOncall = {
+  scheduleId: string;
+  scheduleName: string;
+  /** `null`: lịch chưa tới ngày bắt đầu. */
+  userId: string | null;
+  userName: string | null;
+  telegramLinked: boolean;
 };
 
 export type Summary = {
@@ -132,6 +143,8 @@ export type Route = {
   ackTimeoutMinutes: number | null;
   /** `null` = tắt. */
   reminderMinutes: number | null;
+  /** Lịch trực của Route; `null` = không gắn. */
+  oncallScheduleId: string | null;
 };
 
 /** Mã liên kết Telegram, trả đúng một lần. */
@@ -249,4 +262,58 @@ export type AuditEntry = {
   /** Tên đối tượng, chép lúc ghi. */
   targetLabel: string | null;
   changes: Record<string, AuditChange>;
+};
+
+// ----------------------------------------------------------------------
+// Lịch trực (L2)
+
+export type OncallMember = {
+  userId: string;
+  name: string;
+  email: string;
+  telegramLinked: boolean;
+  /** Tài khoản đã bị khoá sau khi xếp vào lịch: vẫn nằm trong vòng xoay, Admin cần sửa. */
+  disabled: boolean;
+};
+
+export type OncallSlot = {
+  userId: string;
+  name: string;
+  start: string;
+  end: string;
+  /** Ca thay tạm phủ lên vòng xoay. */
+  isOverride: boolean;
+};
+
+export type OncallSchedule = {
+  id: string;
+  name: string;
+  shiftDays: number;
+  /** "HH:MM", giờ Việt Nam. */
+  handoffTime: string;
+  /** "YYYY-MM-DD", giờ Việt Nam. */
+  startDate: string;
+  members: OncallMember[];
+  current: OncallSlot | null;
+  next: OncallSlot | null;
+  /** Tên các Route gắn lịch này. */
+  routes: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type OncallOverride = {
+  id: string;
+  userId: string;
+  userName: string;
+  startsAt: string;
+  endsAt: string;
+  createdBy: string;
+  createdByName: string;
+  canDelete: boolean;
+};
+
+export type OncallShifts = {
+  shifts: OncallSlot[];
+  overrides: OncallOverride[];
 };

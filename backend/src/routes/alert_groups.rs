@@ -287,6 +287,18 @@ pub struct GroupDetails {
     messages: Vec<MessageDto>,
     /// Nhóm nằm trong bão: không có tin gốc riêng, thể hiện trong tin tóm tắt bão.
     storm_id: Option<i64>,
+    /// Người đang trực theo lịch của Route (L2). Chỉ có khi nhóm chưa resolve và Route gắn lịch trực.
+    oncall: Option<OncallDto>,
+}
+
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct OncallDto {
+    schedule_id: Uuid,
+    schedule_name: String,
+    user_id: Option<Uuid>,
+    user_name: Option<String>,
+    telegram_linked: bool,
 }
 
 /// Trạng thái tin Telegram của nhóm: `sent` | `pending` | `failed` (đang thử lại) | `blocked` (chờ Admin sửa) |
@@ -352,12 +364,24 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_optional(&state.pool)
     .await?;
 
+    let oncall: Option<OncallDto> = sqlx::query_as(
+        "SELECT s.id AS schedule_id, s.name AS schedule_name, u.id AS user_id, u.display_name AS user_name, \
+           COALESCE(u.telegram_user_id IS NOT NULL, false) AS telegram_linked \
+         FROM alert_groups g JOIN routes r ON r.id = g.route_id JOIN oncall_schedules s ON s.id = r.oncall_schedule_id \
+         LEFT JOIN users u ON u.id = s.current_user_id \
+         WHERE g.id = $1 AND g.status <> 'resolved'",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+
     Ok(GroupDetails {
         group,
         alerts,
         timeline,
         messages,
         storm_id,
+        oncall,
     })
 }
 

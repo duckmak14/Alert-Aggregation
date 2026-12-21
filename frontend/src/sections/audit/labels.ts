@@ -30,6 +30,11 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'user.reset_totp': 'Gỡ xác thực 2 lớp',
   'pat.create': 'Tạo Token API',
   'pat.revoke': 'Thu hồi Token API',
+  'oncall_schedule.create': 'Tạo lịch trực',
+  'oncall_schedule.update': 'Sửa lịch trực',
+  'oncall_schedule.delete': 'Xoá lịch trực',
+  'oncall_override.create': 'Thêm ca trực thay',
+  'oncall_override.delete': 'Xoá ca trực thay',
 };
 
 /** Nguồn khác `web`: ghi chú dưới tên người làm. */
@@ -45,6 +50,7 @@ export const AUDIT_TARGET_TYPES: Record<string, string> = {
   snapshot: 'Snapshot',
   user: 'Tài khoản',
   token: 'Token API',
+  oncall_schedule: 'Lịch trực',
 };
 
 const LOGIN_FAILED_REASONS: Record<string, string> = {

@@ -14,9 +14,12 @@ import type {
   AuditEntry,
   Destination,
   Integration,
+  OncallShifts,
   GroupCommand,
   RecoveryCodes,
   ApiTokenScope,
+  OncallSchedule,
+  OncallOverride,
   CreatedApiToken,
   RouteTestResult,
   TelegramLinkCode,
@@ -131,6 +134,8 @@ export type RouteInput = {
   ackTimeoutMinutes: number | null;
   /** `null` = tắt. */
   reminderMinutes: number | null;
+  /** `null` = không gắn lịch trực. */
+  oncallScheduleId: string | null;
 };
 
 export async function saveRoute(id: string | null, input: Partial<RouteInput>) {
@@ -201,6 +206,60 @@ export async function deleteDestination(id: string) {
 export async function testDestination(id: string) {
   const res = await axios.post<{ messageId: number }>(endpoints.destinations.test(id));
   return res.data;
+}
+
+// ----------------------------------------------------------------------
+// Lịch trực (L2).
+
+export function useOncallSchedules() {
+  const { data, isLoading, mutate } = useSWR<OncallSchedule[]>(endpoints.oncall.schedules, fetcher, REFRESH);
+  return { schedules: data ?? [], isLoading, mutate };
+}
+
+export function useOncallShifts(id: string | null, days = 14) {
+  const { data, isLoading, mutate } = useSWR<OncallShifts>(
+    id ? withQuery(endpoints.oncall.shifts(id), { days }) : null,
+    fetcher,
+    REFRESH
+  );
+  return { shifts: data?.shifts ?? [], overrides: data?.overrides ?? [], isLoading, mutate };
+}
+
+export type OncallScheduleInput = {
+  name: string;
+  memberIds: string[];
+  shiftDays: number;
+  /** "HH:MM", giờ Việt Nam. */
+  handoffTime: string;
+  /** "YYYY-MM-DD", giờ Việt Nam. */
+  startDate: string;
+};
+
+export async function saveOncallSchedule(id: string | null, input: Partial<OncallScheduleInput>) {
+  const res = id
+    ? await axios.patch<OncallSchedule>(endpoints.oncall.schedule(id), input)
+    : await axios.post<OncallSchedule>(endpoints.oncall.schedules, input);
+  return res.data;
+}
+
+export async function deleteOncallSchedule(id: string) {
+  await axios.delete(endpoints.oncall.schedule(id));
+}
+
+export type OncallOverrideInput = {
+  /** Bỏ trống: chính mình. Chỉ Admin chọn người khác. */
+  userId?: string;
+  startsAt: string;
+  endsAt: string;
+};
+
+export async function createOncallOverride(scheduleId: string, input: OncallOverrideInput) {
+  const res = await axios.post<OncallOverride>(endpoints.oncall.overrides(scheduleId), input);
+  return res.data;
+}
+
+export async function deleteOncallOverride(id: string) {
+  await axios.delete(endpoints.oncall.override(id));
 }
 
 // ----------------------------------------------------------------------
