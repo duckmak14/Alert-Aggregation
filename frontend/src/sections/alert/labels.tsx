@@ -58,6 +58,17 @@ export function describeTimeline(kind: string, detail: Record<string, unknown>):
   return detail.via === 'telegram' ? `${text} (qua Telegram)` : text;
 }
 
+/** "Escalation bước 2/3 (lượt 1/2): báo An — lịch Ops". */
+function describeEscalation(detail: Record<string, unknown>): string {
+  let head = `Escalation bước ${detail.step}/${detail.steps}`;
+  if (Number(detail.rounds) > 1) head += ` (lượt ${detail.round}/${detail.rounds})`;
+  const schedule = detail.scheduleName ? ` — lịch ${detail.scheduleName}` : '';
+  if (detail.reason === 'no_oncall' || !detail.userName) return `${head}: không có ai đang trực${schedule}`;
+  if (detail.reason === 'disabled') return `${head}: ${detail.userName} đã bị khoá, không báo được${schedule}`;
+  const dm = detail.telegramUserId ? ' (mention + tin riêng)' : ' (chưa liên kết Telegram, chỉ nhắc tên)';
+  return `${head}: báo ${detail.userName}${dm}${schedule}`;
+}
+
 function describeEvent(kind: string, detail: Record<string, unknown>): string {
   const alertname = typeof detail.alertname === 'string' ? detail.alertname : '';
   const reason: Record<string, string> = {
@@ -97,6 +108,10 @@ function describeEvent(kind: string, detail: Record<string, unknown>): string {
       return `Quá ${detail.minutes} phút sau khi ack chưa xong, nhóm firing lại`;
     case 'reminder':
       return `Nhắc lại lần ${detail.count}/${detail.max}: nhóm vẫn firing, chưa ai nhận`;
+    case 'escalation':
+      return describeEscalation(detail);
+    case 'escalation_exhausted':
+      return `Escalation ${detail.policy} đã báo hết các bước, nhóm vẫn chưa ai nhận`;
     case 'unresolved':
       return 'Mở lại nhóm đã resolve tay';
     case 'note':

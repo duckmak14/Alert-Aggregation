@@ -111,6 +111,10 @@ async fn process_next(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
     if let Some(pause) = process_storm(d).await? {
         return Ok(Some(pause));
     }
+    // Tin riêng escalation: ít và gấp, đi trước tin gốc.
+    if let Some(pause) = process_direct(d).await? {
+        return Ok(Some(pause));
+    }
     let claimed: Option<Claimed> = sqlx::query_as(
         "UPDATE group_messages SET claimed_until = now() + make_interval(secs => $1) \
          WHERE id = (SELECT id FROM group_messages \
@@ -470,6 +474,125 @@ async fn deliver_storm(d: &Dispatcher, row: &ClaimedStorm) -> Result<(bool, bool
         }
     };
     Ok((called, finished))
+}
+
+/// Tin riêng thử tối đa chừng này lần rồi bỏ (`failed`).
+const MAX_DIRECT_ATTEMPTS: i32 = 5;
+
+#[derive(FromRow)]
+struct ClaimedDirect {
+    id: i64,
+    alert_group_id: Uuid,
+    telegram_user_id: i64,
+    timeline_entry_id: Option<i64>,
+    attempts: i32,
+}
+
+#[derive(FromRow)]
+struct DirectGroupRow {
+    number: i64,
+    title: String,
+    status: String,
+    severity: String,
+    firing_count: i32,
+    route_name: Option<String>,
+    destination_name: Option<String>,
+}
+
+/// Gửi một tin riêng (escalation) đến hạn. Nhóm đã rời Firing lúc gửi thì bỏ (`skipped`).
+async fn process_direct(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
+    let claimed: Option<ClaimedDirect> = sqlx::query_as(
+        "UPDATE direct_messages SET claimed_until = now() + make_interval(secs => $1) \
+         WHERE id = (SELECT id FROM direct_messages \
+                     WHERE status = 'pending' AND next_attempt_at <= now() \
+                       AND (claimed_until IS NULL OR claimed_until < now()) \
+                     ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         RETURNING id, alert_group_id, telegram_user_id, timeline_entry_id, attempts",
+    )
+    .bind(LEASE_SECONDS as f64)
+    .fetch_optional(&d.pool)
+    .await?;
+    let Some(row) = claimed else {
+        return Ok(None);
+    };
+    let finish = |status: &'static str, error: Option<String>| {
+        sqlx::query(
+            "UPDATE direct_messages SET status = $2, last_error = $3, claimed_until = NULL, \
+               sent_at = CASE WHEN $2 = 'sent' THEN now() END WHERE id = $1",
+        )
+        .bind(row.id)
+        .bind(status)
+        .bind(error)
+    };
+
+    let group: Option<DirectGroupRow> = sqlx::query_as(
+        "SELECT g.number, g.title, g.status, g.severity, g.firing_count, r.name AS route_name, \
+           d.name AS destination_name \
+         FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id \
+         LEFT JOIN destinations d ON d.id = r.destination_id AND d.enabled \
+         WHERE g.id = $1",
+    )
+    .bind(row.alert_group_id)
+    .fetch_optional(&d.pool)
+    .await?;
+    let Some(group) = group.filter(|g| g.status == "firing") else {
+        finish("skipped", None).execute(&d.pool).await?;
+        return Ok(Some(Duration::ZERO));
+    };
+    let detail: Value = match row.timeline_entry_id {
+        Some(id) => sqlx::query_scalar::<_, DbJson<Value>>("SELECT detail FROM timeline_entries WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&d.pool)
+            .await?
+            .map(|j| j.0)
+            .unwrap_or_default(),
+        None => Value::Null,
+    };
+    let view = render::DirectView {
+        number: group.number,
+        title: group.title,
+        severity: group.severity,
+        firing_count: group.firing_count,
+        route_name: group.route_name,
+        destination_name: group.destination_name,
+    };
+    let text = render::render_direct(&view, &detail);
+    match d
+        .telegram
+        .send_message(row.telegram_user_id, None, &text, None, None)
+        .await
+    {
+        Ok(_) => {
+            finish("sent", None).execute(&d.pool).await?;
+            Ok(Some(PACE))
+        }
+        Err(error) => {
+            let attempts = row.attempts + 1;
+            let message = error.to_string();
+            tracing::warn!(direct_message = row.id, attempts, error = %message, "gửi tin riêng lỗi");
+            // 400 / 403: người dùng chưa mở chat với bot hoặc đã chặn bot — thử lại cũng vô ích.
+            let (give_up, delay, pause) = match &error {
+                TgError::Fatal(_) => (true, 0, PACE),
+                TgError::RetryAfter(s) => (false, *s as i64, Duration::from_secs(*s)),
+                _ => (attempts >= MAX_DIRECT_ATTEMPTS, backoff_seconds(attempts), PACE),
+            };
+            if give_up {
+                finish("failed", Some(message)).execute(&d.pool).await?;
+            } else {
+                sqlx::query(
+                    "UPDATE direct_messages SET attempts = $2, last_error = $3, claimed_until = NULL, \
+                       next_attempt_at = now() + make_interval(secs => $4) WHERE id = $1",
+                )
+                .bind(row.id)
+                .bind(attempts)
+                .bind(&message)
+                .bind(delay as f64)
+                .execute(&d.pool)
+                .await?;
+            }
+            Ok(Some(pause))
+        }
+    }
 }
 
 /// Thời gian chờ trước lần thử thứ `attempts` (đếm từ 1): 5 s × 2^(attempts-1), tối đa 5 phút.

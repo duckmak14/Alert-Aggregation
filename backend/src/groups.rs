@@ -33,14 +33,15 @@ pub async fn lock(conn: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn timeline(
+/// Ghi sự kiện timeline, đánh dấu tin Telegram cần đối chiếu; trả id sự kiện. Gọi dưới `groups::lock`.
+pub async fn timeline(
     conn: &mut PgConnection,
     group_id: Uuid,
     kind: &str,
     loud: bool,
     actor: Option<Uuid>,
     detail: Value,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<i64> {
     let entry_id: i64 = sqlx::query_scalar(
         "INSERT INTO timeline_entries (alert_group_id, kind, loud, actor_id, detail) VALUES ($1, $2, $3, $4, $5) \
          RETURNING id",
@@ -53,7 +54,8 @@ async fn timeline(
     .fetch_one(&mut *conn)
     .await?;
     // Mọi sự kiện đều có thể đổi nội dung tin gốc trên Telegram.
-    messenger::mark_dirty(conn, group_id, Some(entry_id)).await
+    messenger::mark_dirty(conn, group_id, Some(entry_id)).await?;
+    Ok(entry_id)
 }
 
 #[derive(FromRow)]
@@ -564,6 +566,8 @@ pub async fn sweep(pool: &PgPool, started: Instant) -> anyhow::Result<()> {
     heartbeats(&mut tx, started).await?;
     // Tới giờ bàn giao / ca thay tạm bắt đầu hoặc kết thúc: cập nhật người đang trực, sửa tin gốc nhóm đang mở.
     crate::oncall::refresh(&mut tx, None).await?;
+    // Sau khi cập nhật người đang trực, để bước escalation báo đúng người trực mới.
+    crate::escalation::run(&mut tx).await?;
     crate::messenger::storm::end_quiet(&mut tx).await?;
 
     // Alert vẫn firing sau grace period của nhóm bị resolve tay (hoặc mất nhóm) → định tuyến lại.
@@ -710,6 +714,7 @@ async fn ack_timeouts(conn: &mut PgConnection) -> sqlx::Result<()> {
 
 /// Nhóm Firing chưa ai nhận: nhắc lại (loud) mỗi `routes.reminder_minutes`, tối đa `MAX_REMINDERS` lần cho mỗi lần Firing.
 /// Chu kỳ bắt đầu ở lần quét đầu tiên thấy nhóm Firing (trễ tối đa một chu kỳ quét) và đặt lại khi nhóm rời Firing.
+/// Route có Escalation policy thì không nhắc (escalation thay cho Reminder).
 async fn reminders(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE alert_groups SET next_reminder_at = NULL, reminders_sent = 0 \
@@ -719,7 +724,7 @@ async fn reminders(conn: &mut PgConnection) -> sqlx::Result<()> {
     .await?;
     sqlx::query(
         "UPDATE alert_groups g SET next_reminder_at = now() + make_interval(mins => r.reminder_minutes) \
-         FROM routes r WHERE r.id = g.route_id AND r.reminder_minutes IS NOT NULL \
+         FROM routes r WHERE r.id = g.route_id AND r.reminder_minutes IS NOT NULL AND r.escalation_policy_id IS NULL \
            AND g.status = 'firing' AND g.next_reminder_at IS NULL AND g.reminders_sent = 0",
     )
     .execute(&mut *conn)
@@ -728,7 +733,7 @@ async fn reminders(conn: &mut PgConnection) -> sqlx::Result<()> {
         "WITH due AS ( \
            SELECT g.id, g.reminders_sent + 1 AS sent, r.reminder_minutes AS minutes \
            FROM alert_groups g JOIN routes r ON r.id = g.route_id \
-           WHERE g.status = 'firing' AND r.reminder_minutes IS NOT NULL \
+           WHERE g.status = 'firing' AND r.reminder_minutes IS NOT NULL AND r.escalation_policy_id IS NULL \
              AND g.next_reminder_at <= now() AND g.reminders_sent < $1 FOR UPDATE OF g) \
          UPDATE alert_groups g SET reminders_sent = due.sent, \
            next_reminder_at = CASE WHEN due.sent < $1 THEN now() + make_interval(mins => due.minutes) END \

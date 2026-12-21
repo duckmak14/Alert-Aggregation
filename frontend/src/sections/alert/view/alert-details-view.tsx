@@ -160,6 +160,19 @@ export function AlertDetailsView({ id }: { id: string }) {
                   {group.oncall.userName && !group.oncall.telegramLinked && ', chưa liên kết Telegram'})
                 </>
               )}
+              {group.escalation && (
+                <>
+                  {' '}
+                  · escalation <b>{group.escalation.policyName}</b>:{' '}
+                  {group.escalation.nextAt && group.escalation.step <= group.escalation.steps
+                    ? `bước kế ${group.escalation.step}/${group.escalation.steps}${
+                        group.escalation.rounds > 1
+                          ? ` (lượt ${group.escalation.round}/${group.escalation.rounds})`
+                          : ''
+                      } lúc ${fDateTime(group.escalation.nextAt, 'dd/MM HH:mm')}`
+                    : 'đã báo hết các bước'}
+                </>
+              )}
               {group.resolvedAt && (
                 <>
                   {' '}

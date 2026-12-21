@@ -12,6 +12,29 @@ describe('describeTimeline', () => {
     );
   });
 
+  it('mô tả các bước escalation', () => {
+    expect(
+      describeTimeline('escalation', {
+        step: 2,
+        steps: 3,
+        round: 1,
+        rounds: 2,
+        scheduleName: 'Ops',
+        userName: 'An',
+        telegramUserId: 42,
+      })
+    ).toBe('Escalation bước 2/3 (lượt 1/2): báo An (mention + tin riêng) — lịch Ops');
+    expect(describeTimeline('escalation', { step: 1, steps: 1, rounds: 1, userName: 'An' })).toBe(
+      'Escalation bước 1/1: báo An (chưa liên kết Telegram, chỉ nhắc tên)'
+    );
+    expect(
+      describeTimeline('escalation', { step: 1, steps: 2, rounds: 1, scheduleName: 'Ops', reason: 'no_oncall' })
+    ).toBe('Escalation bước 1/2: không có ai đang trực — lịch Ops');
+    expect(describeTimeline('escalation_exhausted', { policy: 'P' })).toBe(
+      'Escalation P đã báo hết các bước, nhóm vẫn chưa ai nhận'
+    );
+  });
+
   it('ghi nguồn khi thao tác qua Telegram', () => {
     expect(describeTimeline('acknowledged', { via: 'telegram' })).toBe('Acknowledge (qua Telegram)');
     expect(describeTimeline('acknowledged', {})).toBe('Acknowledge');

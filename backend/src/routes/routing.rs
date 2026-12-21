@@ -37,12 +37,14 @@ pub struct RouteDto {
     reminder_minutes: Option<i32>,
     /// Lịch trực của Route: tin gốc nhóm đang mở hiện người đang trực.
     oncall_schedule_id: Option<Uuid>,
+    /// Escalation policy của Route (L2): có thì không chạy Reminder.
+    escalation_policy_id: Option<Uuid>,
 }
 
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
      r.is_default, r.enabled, r.created_at, r.updated_at, r.destination_id, r.ack_timeout_minutes, r.reminder_minutes, \
-     r.oncall_schedule_id, (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
+     r.oncall_schedule_id, r.escalation_policy_id, (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
 /// `lock`: khoá dòng để đọc bản trước cho Audit log. `NO KEY UPDATE` không chặn worker (FK từ alert_groups chỉ cần
@@ -88,6 +90,9 @@ pub struct RouteInput {
     /// Không gửi = giữ nguyên; `null` = bỏ lịch trực.
     #[serde(default, deserialize_with = "double_option")]
     oncall_schedule_id: Option<Option<Uuid>>,
+    /// Không gửi = giữ nguyên; `null` = bỏ escalation.
+    #[serde(default, deserialize_with = "double_option")]
+    escalation_policy_id: Option<Option<Uuid>>,
 }
 
 async fn check_destination(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
@@ -117,6 +122,21 @@ async fn check_schedule(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
         Ok(())
     } else {
         Err(AppError::BadRequest("Không tìm thấy lịch trực.".to_owned()))
+    }
+}
+
+async fn check_policy(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM escalation_policies WHERE id = $1)")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+    if exists {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest("Không tìm thấy Escalation policy.".to_owned()))
     }
 }
 
@@ -182,12 +202,14 @@ pub async fn create(
     check_destination(&state, destination_id).await?;
     let schedule_id = body.oncall_schedule_id.flatten();
     check_schedule(&state, schedule_id).await?;
+    let policy_id = body.escalation_policy_id.flatten();
+    check_policy(&state, policy_id).await?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, destination_id, \
-           ack_timeout_minutes, reminder_minutes, oncall_schedule_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+           ack_timeout_minutes, reminder_minutes, oncall_schedule_id, escalation_policy_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
     .bind(&name)
@@ -203,6 +225,7 @@ pub async fn create(
     )?)
     .bind(validate_optional_minutes(body.reminder_minutes.flatten(), "Reminder")?)
     .bind(schedule_id)
+    .bind(policy_id)
     .execute(&mut *tx)
     .await?;
     let route = fetch_one(&mut tx, id, false).await?;
@@ -246,6 +269,9 @@ pub async fn update(
     let schedule_id = body.oncall_schedule_id.unwrap_or(current.oncall_schedule_id);
     check_schedule(&state, schedule_id).await?;
     let schedule_changed = schedule_id != current.oncall_schedule_id;
+    // Đổi / bỏ policy: tiến độ nhóm đang chạy do sweep xử lý (bỏ policy → xoá tiến độ), không cần sửa nhóm ở đây.
+    let policy_id = body.escalation_policy_id.unwrap_or(current.escalation_policy_id);
+    check_policy(&state, policy_id).await?;
 
     // Gán Destination tạo tin cho các nhóm đang mở: chạy dưới groups::lock như mọi đường ghi liên quan Alert Group.
     if destination_changed || schedule_changed {
@@ -255,7 +281,7 @@ pub async fn update(
     sqlx::query(
         "UPDATE routes SET name = $2, position = $3, matchers = $4, group_by = $5, reopen_window_minutes = $6, \
            enabled = $7, destination_id = $8, ack_timeout_minutes = $9, reminder_minutes = $10, \
-           oncall_schedule_id = $11, updated_at = now() \
+           oncall_schedule_id = $11, escalation_policy_id = $12, updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
@@ -277,6 +303,7 @@ pub async fn update(
         "Reminder",
     )?)
     .bind(schedule_id)
+    .bind(policy_id)
     .execute(&mut *tx)
     .await?;
     if destination_changed && destination_id.is_some() {

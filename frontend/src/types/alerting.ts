@@ -78,6 +78,19 @@ export type AlertGroupDetails = AlertGroup & {
   stormId: number | null;
   /** Người đang trực theo lịch của Route; chỉ có khi nhóm chưa resolve và Route gắn lịch. */
   oncall: GroupOncall | null;
+  /** Tiến độ escalation; chỉ có khi nhóm đang Firing và Route gắn Escalation policy. */
+  escalation: GroupEscalation | null;
+};
+
+/** `step`, `round` đếm từ 1. `nextAt` null = đã báo hết các bước. */
+export type GroupEscalation = {
+  policyId: string;
+  policyName: string;
+  step: number;
+  steps: number;
+  round: number;
+  rounds: number;
+  nextAt: string | null;
 };
 
 export type GroupOncall = {
@@ -145,6 +158,8 @@ export type Route = {
   reminderMinutes: number | null;
   /** Lịch trực của Route; `null` = không gắn. */
   oncallScheduleId: string | null;
+  /** Escalation policy của Route; có thì không chạy Reminder. `null` = không gắn. */
+  escalationPolicyId: string | null;
 };
 
 /** Mã liên kết Telegram, trả đúng một lần. */
@@ -316,4 +331,32 @@ export type OncallOverride = {
 export type OncallShifts = {
   shifts: OncallSlot[];
   overrides: OncallOverride[];
+};
+
+// ----------------------------------------------------------------------
+// Escalation (L2)
+
+/** Một bước: đúng một trong `scheduleId` (người đang trực của lịch) hoặc `userId`. */
+export type EscalationStep = {
+  scheduleId: string | null;
+  scheduleName: string | null;
+  userId: string | null;
+  userName: string | null;
+  /** Bước theo người cụ thể: đã liên kết Telegram chưa (bước theo lịch: luôn `false`). */
+  telegramLinked: boolean;
+  disabled: boolean;
+  /** Chờ bao lâu sau bước này thì sang bước kế. */
+  waitMinutes: number;
+};
+
+export type EscalationPolicy = {
+  id: string;
+  name: string;
+  /** Số lượt lặp thêm sau khi chạy hết các bước (0–5). */
+  repeat: number;
+  steps: EscalationStep[];
+  /** Tên các Route dùng policy này. */
+  routes: string[];
+  createdAt: string;
+  updatedAt: string;
 };

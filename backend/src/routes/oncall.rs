@@ -360,6 +360,19 @@ pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): 
             current.routes.join(", ")
         )));
     }
+    let policies: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.name FROM escalation_steps st JOIN escalation_policies p ON p.id = st.policy_id \
+         WHERE st.schedule_id = $1 ORDER BY p.name",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !policies.is_empty() {
+        return Err(AppError::Conflict(format!(
+            "Lịch trực đang được Escalation policy dùng: {}. Bỏ lịch khỏi các bước đó trước.",
+            policies.join(", ")
+        )));
+    }
     sqlx::query("DELETE FROM oncall_schedules WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)

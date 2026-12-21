@@ -3,9 +3,11 @@
 import { useState } from 'react';
 
 import Box from '@mui/material/Box';
+import Tab from '@mui/material/Tab';
 import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
 import Grid from '@mui/material/Grid';
+import Tabs from '@mui/material/Tabs';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import Button from '@mui/material/Button';
@@ -50,6 +52,8 @@ import { useSettingsContext } from 'src/components/settings';
 import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
 import type { UserAdmin, OncallSlot, OncallSchedule, OncallOverride } from 'src/types/alerting';
+
+import { EscalationPolicies } from '../escalation-policies';
 
 // ----------------------------------------------------------------------
 
@@ -203,6 +207,7 @@ export function OncallListView() {
   const [overrideEnd, setOverrideEnd] = useState('');
   const [removingOverride, setRemovingOverride] = useState<OncallOverride | null>(null);
   const [shiftsVersion, setShiftsVersion] = useState(0);
+  const [tab, setTab] = useState<'schedules' | 'escalation'>('schedules');
 
   const activeUsers = users.filter((u) => !u.disabledAt);
 
@@ -292,7 +297,8 @@ export function OncallListView() {
         heading="Lịch trực"
         links={[{ name: 'Tổng quan', href: paths.dashboard.root }, { name: 'Lịch trực' }]}
         action={
-          isAdmin && (
+          isAdmin &&
+          tab === 'schedules' && (
             <Button variant="contained" startIcon={<Iconify icon="mingcute:add-line" />} onClick={() => openForm('new')}>
               Thêm lịch trực
             </Button>
@@ -301,118 +307,129 @@ export function OncallListView() {
         sx={{ mb: { xs: 3, md: 5 } }}
       />
 
-      <Typography variant="body2" sx={{ color: 'text.secondary', mb: 3 }}>
-        Mỗi lịch là một vòng xoay: thành viên trực lần lượt theo thứ tự, mỗi ca dài N ngày, bàn giao vào giờ cố định
-        (giờ Việt Nam). Ca thay tạm phủ lên vòng xoay. Gắn lịch cho Route ở màn Routes để tin Telegram của nhóm đang mở
-        hiện người đang trực.
-      </Typography>
+      <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 3 }}>
+        <Tab value="schedules" label="Lịch trực" />
+        <Tab value="escalation" label="Escalation" />
+      </Tabs>
 
-      {!isLoading && !schedules.length && (
-        <Card sx={{ p: 3 }}>
-          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-            Chưa có lịch trực nào.
+      {tab === 'escalation' && <EscalationPolicies isAdmin={isAdmin} users={users} schedules={schedules} />}
+
+      {tab === 'schedules' && (
+        <>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 3 }}>
+            Mỗi lịch là một vòng xoay: thành viên trực lần lượt theo thứ tự, mỗi ca dài N ngày, bàn giao vào giờ cố định
+            (giờ Việt Nam). Ca thay tạm phủ lên vòng xoay. Gắn lịch cho Route ở màn Routes để tin Telegram của nhóm đang mở
+            hiện người đang trực.
           </Typography>
-        </Card>
-      )}
 
-      <Grid container spacing={3}>
-        {schedules.map((row) => (
-          <Grid key={row.id} size={{ xs: 12, md: 6 }}>
-            <Card>
-              <Stack direction="row" sx={{ alignItems: 'center', px: 2.5, pt: 2 }}>
-                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-                  <Typography variant="h6" noWrap>
-                    {row.name}
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                    Ca {shiftLabel(row.shiftDays)} · bàn giao {row.handoffTime} · từ{' '}
-                    {row.startDate.split('-').reverse().join('/')}
-                  </Typography>
-                </Box>
-                {isAdmin && (
-                  <>
-                    <IconButton aria-label="Sửa lịch trực" onClick={() => openForm(row)}>
-                      <Iconify icon="solar:pen-bold" />
-                    </IconButton>
-                    <IconButton aria-label="Xoá lịch trực" color="error" onClick={() => setRemoving(row)}>
-                      <Iconify icon="solar:trash-bin-trash-bold" />
-                    </IconButton>
-                  </>
-                )}
-              </Stack>
-
-              <Stack spacing={1.5} sx={{ px: 2.5, py: 2 }}>
-                <Box>
-                  <Typography variant="overline" sx={{ color: 'text.secondary' }}>
-                    Đang trực
-                  </Typography>
-                  <SlotText slot={row.current} empty="Chưa ai trực" />
-                </Box>
-                <Box>
-                  <Typography variant="overline" sx={{ color: 'text.secondary' }}>
-                    Ca kế
-                  </Typography>
-                  <SlotText slot={row.next} empty="—" />
-                </Box>
-                <Box>
-                  <Typography variant="overline" sx={{ color: 'text.secondary' }}>
-                    Thành viên (theo thứ tự)
-                  </Typography>
-                  <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
-                    {row.members.map((m, i) => {
-                      let warning: string | null = null;
-                      if (m.disabled) warning = 'Tài khoản đã bị khoá nhưng vẫn trong vòng xoay';
-                      else if (!m.telegramLinked) warning = 'Chưa liên kết Telegram, sẽ không nhận được tin riêng';
-                      return (
-                        <Tooltip key={m.userId} title={warning ?? m.email}>
-                          <Chip
-                            size="small"
-                            variant="soft"
-                            color={m.disabled ? 'error' : warning ? 'warning' : 'default'}
-                            icon={warning ? <Iconify icon="solar:danger-triangle-bold" width={16} /> : undefined}
-                            label={`${i + 1}. ${m.name}`}
-                          />
-                        </Tooltip>
-                      );
-                    })}
-                  </Stack>
-                </Box>
-                <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                  Route dùng: {row.routes.length ? row.routes.join(', ') : '—'}
-                </Typography>
-              </Stack>
-
-              <Divider />
-              <Stack direction="row" spacing={1} sx={{ px: 2.5, py: 1.5 }}>
-                <Button
-                  size="small"
-                  color="inherit"
-                  startIcon={<Iconify icon={expanded === row.id ? 'eva:arrow-ios-upward-fill' : 'eva:arrow-ios-downward-fill'} />}
-                  onClick={() => setExpanded(expanded === row.id ? null : row.id)}
-                >
-                  Các ca sắp tới
-                </Button>
-                <Box sx={{ flexGrow: 1 }} />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<Iconify icon="solar:user-plus-bold" />}
-                  onClick={() => openOverride(row)}
-                >
-                  Trực thay
-                </Button>
-              </Stack>
-              <Collapse in={expanded === row.id} unmountOnExit>
-                <ScheduleShifts
-                  key={shiftsVersion}
-                  schedule={row}
-                  onRemoveOverride={(o) => setRemovingOverride(o)}
-                />
-              </Collapse>
+          {!isLoading && !schedules.length && (
+            <Card sx={{ p: 3 }}>
+              <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                Chưa có lịch trực nào.
+              </Typography>
             </Card>
+          )}
+
+          <Grid container spacing={3}>
+            {schedules.map((row) => (
+              <Grid key={row.id} size={{ xs: 12, md: 6 }}>
+                <Card>
+                  <Stack direction="row" sx={{ alignItems: 'center', px: 2.5, pt: 2 }}>
+                    <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                      <Typography variant="h6" noWrap>
+                        {row.name}
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                        Ca {shiftLabel(row.shiftDays)} · bàn giao {row.handoffTime} · từ{' '}
+                        {row.startDate.split('-').reverse().join('/')}
+                      </Typography>
+                    </Box>
+                    {isAdmin && (
+                      <>
+                        <IconButton aria-label="Sửa lịch trực" onClick={() => openForm(row)}>
+                          <Iconify icon="solar:pen-bold" />
+                        </IconButton>
+                        <IconButton aria-label="Xoá lịch trực" color="error" onClick={() => setRemoving(row)}>
+                          <Iconify icon="solar:trash-bin-trash-bold" />
+                        </IconButton>
+                      </>
+                    )}
+                  </Stack>
+
+                  <Stack spacing={1.5} sx={{ px: 2.5, py: 2 }}>
+                    <Box>
+                      <Typography variant="overline" sx={{ color: 'text.secondary' }}>
+                        Đang trực
+                      </Typography>
+                      <SlotText slot={row.current} empty="Chưa ai trực" />
+                    </Box>
+                    <Box>
+                      <Typography variant="overline" sx={{ color: 'text.secondary' }}>
+                        Ca kế
+                      </Typography>
+                      <SlotText slot={row.next} empty="—" />
+                    </Box>
+                    <Box>
+                      <Typography variant="overline" sx={{ color: 'text.secondary' }}>
+                        Thành viên (theo thứ tự)
+                      </Typography>
+                      <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
+                        {row.members.map((m, i) => {
+                          let warning: string | null = null;
+                          if (m.disabled) warning = 'Tài khoản đã bị khoá nhưng vẫn trong vòng xoay';
+                          else if (!m.telegramLinked) warning = 'Chưa liên kết Telegram, sẽ không nhận được tin riêng';
+                          return (
+                            <Tooltip key={m.userId} title={warning ?? m.email}>
+                              <Chip
+                                size="small"
+                                variant="soft"
+                                color={m.disabled ? 'error' : warning ? 'warning' : 'default'}
+                                icon={warning ? <Iconify icon="solar:danger-triangle-bold" width={16} /> : undefined}
+                                label={`${i + 1}. ${m.name}`}
+                              />
+                            </Tooltip>
+                          );
+                        })}
+                      </Stack>
+                    </Box>
+                    <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                      Route dùng: {row.routes.length ? row.routes.join(', ') : '—'}
+                    </Typography>
+                  </Stack>
+
+                  <Divider />
+                  <Stack direction="row" spacing={1} sx={{ px: 2.5, py: 1.5 }}>
+                    <Button
+                      size="small"
+                      color="inherit"
+                      startIcon={<Iconify icon={expanded === row.id ? 'eva:arrow-ios-upward-fill' : 'eva:arrow-ios-downward-fill'} />}
+                      onClick={() => setExpanded(expanded === row.id ? null : row.id)}
+                    >
+                      Các ca sắp tới
+                    </Button>
+                    <Box sx={{ flexGrow: 1 }} />
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<Iconify icon="solar:user-plus-bold" />}
+                      onClick={() => openOverride(row)}
+                    >
+                      Trực thay
+                    </Button>
+                  </Stack>
+                  <Collapse in={expanded === row.id} unmountOnExit>
+                    <ScheduleShifts
+                      key={shiftsVersion}
+                      schedule={row}
+                      onRemoveOverride={(o) => setRemovingOverride(o)}
+                    />
+                  </Collapse>
+                </Card>
+              </Grid>
+            ))}
           </Grid>
-        ))}
-      </Grid>
+        </>
+      )}
 
       <Dialog open={!!editing} onClose={() => setEditing(null)} fullWidth maxWidth="sm">
         <DialogTitle>{editing === 'new' ? 'Thêm lịch trực' : 'Sửa lịch trực'}</DialogTitle>
