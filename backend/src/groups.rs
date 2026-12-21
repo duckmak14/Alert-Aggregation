@@ -119,6 +119,45 @@ struct ResolvedAlert {
     alert_group_id: Option<Uuid>,
 }
 
+/// Fingerprint của alert firing thuộc `am_group_key`, vắng mặt trong snapshot nhưng khớp một silence còn hiệu lực của
+/// cùng Integration.
+async fn silenced_absent(
+    conn: &mut PgConnection,
+    integration: Uuid,
+    am_group_key: &str,
+    listed: &[String],
+) -> sqlx::Result<Vec<String>> {
+    let silences: Vec<DbJson<Vec<crate::silences::SilenceMatcher>>> = sqlx::query_scalar(
+        // `pending` đã tới giờ bắt đầu: bản đồng bộ cũ hơn đồng hồ, Alertmanager đã coi là active.
+        "SELECT matchers FROM am_silences WHERE integration_id = $1 AND state IN ('active', 'pending') \
+           AND starts_at <= now() AND ends_at > now()",
+    )
+    .bind(integration)
+    .fetch_all(&mut *conn)
+    .await?;
+    if silences.is_empty() {
+        return Ok(Vec::new());
+    }
+    let absent: Vec<(String, DbJson<Labels>)> = sqlx::query_as(
+        "SELECT fingerprint, labels FROM alerts \
+         WHERE integration_id = $1 AND am_group_key = $2 AND status = 'firing' AND fingerprint <> ALL($3)",
+    )
+    .bind(integration)
+    .bind(am_group_key)
+    .bind(listed)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(absent
+        .into_iter()
+        .filter(|(_, labels)| {
+            silences
+                .iter()
+                .any(|s| crate::silences::silence_matches(&s.0, &labels.0))
+        })
+        .map(|(fingerprint, _)| fingerprint)
+        .collect())
+}
+
 pub async fn process_snapshot(conn: &mut PgConnection, snap: &SnapshotRow) -> anyhow::Result<Outcome> {
     let payload: WebhookPayload =
         serde_json::from_str(&snap.body).context("body không phải payload webhook Alertmanager")?;
@@ -201,16 +240,28 @@ pub async fn process_snapshot(conn: &mut PgConnection, snap: &SnapshotRow) -> an
     }
 
     if let Some(key) = am_group_key.as_deref() {
+        // Alertmanager không gửi alert đang bị silence: alert khớp silence còn hiệu lực không phải bằng chứng vắng
+        // mặt; bỏ mốc vắng để hết silence thì tính lại từ đầu.
+        let silenced = silenced_absent(conn, snap.integration_id, key, &listed).await?;
+        if !silenced.is_empty() {
+            sqlx::query("UPDATE alerts SET missing_since = NULL WHERE integration_id = $1 AND fingerprint = ANY($2)")
+                .bind(snap.integration_id)
+                .bind(&silenced)
+                .execute(&mut *conn)
+                .await?;
+            listed.extend(silenced);
+        }
         if all_resolved {
-            // "All alerts resolved": resolve cả alert không có tên trong danh sách.
+            // "All alerts resolved": resolve cả alert không có tên trong danh sách (trừ alert đang bị silence).
             let resolved: Vec<ResolvedAlert> = sqlx::query_as(
                 "UPDATE alerts SET status = 'resolved', resolved_reason = 'all_resolved', ends_at = now(), \
                    missing_since = NULL \
-                 WHERE integration_id = $1 AND am_group_key = $2 AND status = 'firing' \
+                 WHERE integration_id = $1 AND am_group_key = $2 AND status = 'firing' AND fingerprint <> ALL($3) \
                  RETURNING id, alertname, alert_group_id",
             )
             .bind(snap.integration_id)
             .bind(key)
+            .bind(&listed)
             .fetch_all(&mut *conn)
             .await?;
             note_resolved(conn, &resolved, "all_resolved", &mut touched).await?;

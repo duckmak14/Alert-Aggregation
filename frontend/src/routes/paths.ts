@@ -29,5 +29,6 @@ export const paths = {
     users: `${ROOTS.DASHBOARD}/users`,
     audit: `${ROOTS.DASHBOARD}/audit`,
     oncall: `${ROOTS.DASHBOARD}/oncall`,
+    silences: `${ROOTS.DASHBOARD}/silences`,
   },
 };

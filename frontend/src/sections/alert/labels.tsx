@@ -1,6 +1,12 @@
 import Label from 'src/components/label';
 
-import type { Severity, Heartbeat, GroupStatus } from 'src/types/alerting';
+import type { Severity, Heartbeat, GroupStatus, SilenceMatcher } from 'src/types/alerting';
+
+/** Matcher kiểu Alertmanager: `name="v"`, `name!="v"`, `name=~"re"`, `name!~"re"`. */
+export function formatMatcher(m: SilenceMatcher) {
+  const op = m.isRegex ? (m.isEqual ? '=~' : '!~') : m.isEqual ? '=' : '!=';
+  return `${m.name}${op}"${m.value}"`;
+}
 
 // ----------------------------------------------------------------------
 
@@ -112,6 +118,15 @@ function describeEvent(kind: string, detail: Record<string, unknown>): string {
       return describeEscalation(detail);
     case 'escalation_exhausted':
       return `Escalation ${detail.policy} đã báo hết các bước, nhóm vẫn chưa ai nhận`;
+    case 'silenced': {
+      const count = Array.isArray(detail.silences) ? detail.silences.length : 0;
+      const until = detail.until ? new Date(String(detail.until)).toLocaleString('vi-VN') : '?';
+      return `Silence trên Alertmanager (${count}) tới ${until}${detail.comment ? `: ${detail.comment}` : ''}`;
+    }
+    case 'unsilenced':
+      return 'Gỡ silence, nhóm firing lại';
+    case 'silence_expired':
+      return 'Silence bị gỡ trên Alertmanager, nhóm firing lại';
     case 'unresolved':
       return 'Mở lại nhóm đã resolve tay';
     case 'note':

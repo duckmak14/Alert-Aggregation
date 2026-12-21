@@ -11,4 +11,6 @@ pub struct AppState {
     pub telegram: Option<Arc<Telegram>>,
     /// `Telegram:Actions`: cho phép liên kết tài khoản / bấm nút.
     pub telegram_actions: bool,
+    /// Client gọi API Alertmanager (Silence sync).
+    pub silences: crate::silences::Client,
 }

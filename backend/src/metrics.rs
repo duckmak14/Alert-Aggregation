@@ -70,6 +70,8 @@ pub struct Sample {
     pub direct_pending: i64,
     /// Tin riêng gửi lỗi hẳn trong 24 giờ qua (người dùng chưa mở chat với bot, đã chặn bot...).
     pub direct_failed_24h: i64,
+    /// (tên Integration, số silence đang hiệu lực, tuổi lần đồng bộ thành công gần nhất giây): Integration có URL.
+    pub silences: Vec<(String, i64, Option<f64>)>,
 }
 
 /// Giá trị label theo cú pháp text của Prometheus: thoát `\`, `"` và xuống dòng.
@@ -184,6 +186,29 @@ pub fn render(s: &Sample) -> String {
             ("{status=\"failed\"}".to_owned(), s.direct_failed_24h.to_string()),
         ],
     );
+    let integration = |name: &str| format!("{{integration=\"{}\"}}", label(name));
+    let active: Vec<(String, String)> = s
+        .silences
+        .iter()
+        .map(|(name, count, _)| (integration(name), count.to_string()))
+        .collect();
+    metric(
+        "alert_api_silences_active",
+        "gauge",
+        "Silence đang hiệu lực trên Alertmanager của Integration (theo lần đồng bộ gần nhất).",
+        &active,
+    );
+    let ages: Vec<(String, String)> = s
+        .silences
+        .iter()
+        .filter_map(|(name, _, age)| age.map(|a| (integration(name), format!("{a:.0}"))))
+        .collect();
+    metric(
+        "alert_api_silence_sync_age_seconds",
+        "gauge",
+        "Tuổi lần đồng bộ silence thành công gần nhất của Integration (cảnh báo khi lớn hơn vài phút).",
+        &ages,
+    );
     out
 }
 
@@ -231,6 +256,15 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
     .fetch_one(pool)
     .await?;
 
+    let silences: Vec<(String, i64, Option<f64>)> = sqlx::query_as(
+        "SELECT i.name, (SELECT count(*) FROM am_silences s WHERE s.integration_id = i.id \
+           AND s.state = 'active' AND s.ends_at > now()), \
+           EXTRACT(EPOCH FROM now() - i.silence_sync_at)::float8 \
+         FROM integrations i WHERE i.enabled AND i.alertmanager_url IS NOT NULL ORDER BY i.name",
+    )
+    .fetch_all(pool)
+    .await?;
+
     let body = render(&Sample {
         worker_last_run: WORKER_LAST_RUN.load(Ordering::Relaxed),
         dispatch_last_run: DISPATCH_LAST_RUN.load(Ordering::Relaxed),
@@ -247,6 +281,7 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
         escalations_active,
         direct_pending,
         direct_failed_24h,
+        silences,
     });
     Ok((
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
@@ -267,6 +302,7 @@ mod tests {
             oldest_pending_age: 12.6,
             open_groups: vec![("firing".into(), 4)],
             heartbeats: vec![("k8s \"a\"\\b".into(), 61.2)],
+            silences: vec![("am".into(), 2, Some(30.4)), ("new".into(), 0, None)],
             ..Sample::default()
         });
         // Vòng dispatch chưa chạy (Telegram tắt): không có dòng nào.
@@ -277,8 +313,11 @@ mod tests {
         assert!(text.contains("alert_api_open_groups{status=\"firing\"} 4\n"));
         assert!(text.contains("alert_api_integration_heartbeat_age_seconds{integration=\"k8s \\\"a\\\"\\\\b\"} 61\n"));
         // Mỗi metric có đủ HELP và TYPE, kể cả khi không có dòng giá trị.
-        assert_eq!(text.matches("# TYPE ").count(), 13);
-        assert_eq!(text.matches("# HELP ").count(), 13);
+        assert_eq!(text.matches("# TYPE ").count(), 15);
+        assert_eq!(text.matches("# HELP ").count(), 15);
+        assert!(text.contains("alert_api_silences_active{integration=\"am\"} 2\n"));
+        assert!(text.contains("alert_api_silence_sync_age_seconds{integration=\"am\"} 30\n"));
+        assert!(!text.contains("alert_api_silence_sync_age_seconds{integration=\"new\"}"));
         assert!(text.contains("alert_api_direct_messages{status=\"failed\"} 0\n"));
         assert!(text.contains("alert_api_storms_active 0\n"));
     }

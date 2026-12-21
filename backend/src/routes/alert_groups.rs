@@ -291,6 +291,8 @@ pub struct GroupDetails {
     oncall: Option<OncallDto>,
     /// Tiến độ escalation (L2). Chỉ có khi nhóm đang Firing và Route gắn Escalation policy.
     escalation: Option<EscalationDto>,
+    /// Silence còn hiệu lực do app tạo cho nhóm (L2 Silence sync).
+    silences: Vec<super::silences::SilenceDto>,
 }
 
 /// `step`, `round` đếm từ 1. `nextAt` NULL = đã báo hết các bước. `step` > `steps` = đang chờ ghi "đã báo hết".
@@ -401,6 +403,8 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_optional(&state.pool)
     .await?;
 
+    let silences = super::silences::of_group(&state.pool, id).await?;
+
     Ok(GroupDetails {
         group,
         alerts,
@@ -409,6 +413,7 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
         storm_id,
         oncall,
         escalation,
+        silences,
     })
 }
 

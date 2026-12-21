@@ -12,6 +12,7 @@ mod messenger;
 mod metrics;
 mod oncall;
 mod routes;
+mod silences;
 mod state;
 mod totp;
 mod worker;
@@ -51,6 +52,8 @@ async fn main() -> anyhow::Result<()> {
     db::seed_admin(&pool, config.admin_email.as_deref(), config.admin_password.as_deref()).await?;
 
     worker::spawn(pool.clone());
+    let silences = silences::Client::new()?;
+    silences::spawn(pool.clone(), silences.clone());
 
     let telegram = match config.telegram.bot_token.as_deref() {
         Some(token) => Some(Arc::new(messenger::telegram::Telegram::new(
@@ -90,6 +93,7 @@ async fn main() -> anyhow::Result<()> {
         jwt: Arc::new(auth::Jwt::new(&config.jwt)),
         telegram,
         telegram_actions: config.telegram.actions,
+        silences,
     };
 
     let listener = tokio::net::TcpListener::bind(&config.address)

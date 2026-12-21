@@ -3,6 +3,13 @@ import { it, expect, describe } from 'vitest';
 import { describeTimeline } from '../labels';
 
 describe('describeTimeline', () => {
+  it('mô tả silence trên Alertmanager', () => {
+    expect(describeTimeline('silenced', { until: null, silences: [{}, {}], comment: 'bảo trì' })).toBe(
+      'Silence trên Alertmanager (2) tới ?: bảo trì'
+    );
+    expect(describeTimeline('silence_expired', {})).toBe('Silence bị gỡ trên Alertmanager, nhóm firing lại');
+  });
+
   it('mô tả sự kiện của giai đoạn Act', () => {
     expect(describeTimeline('ack_timeout', { minutes: 30 })).toBe(
       'Quá 30 phút sau khi ack chưa xong, nhóm firing lại'

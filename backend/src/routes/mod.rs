@@ -6,6 +6,7 @@ mod escalation;
 mod integrations;
 mod oncall;
 mod routing;
+mod silences;
 mod snapshots;
 mod tokens;
 mod totp;
@@ -45,7 +46,12 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/alert-groups", get(alert_groups::list))
         .route("/alert-groups/summary", get(alert_groups::summary))
         .route("/alert-groups/{id}", get(alert_groups::details))
+        .route("/alert-groups/{id}/silence", post(silences::silence))
+        .route("/alert-groups/{id}/unsilence", post(silences::unsilence))
         .route("/alert-groups/{id}/{action}", post(alert_groups::command))
+        .route("/silences", get(silences::list))
+        .route("/silences/{integration}/{silence}", delete(silences::remove))
+        .route("/integrations/{id}/test-alertmanager", post(silences::test))
         .route("/integrations", get(integrations::list).post(integrations::create))
         .route(
             "/integrations/{id}",

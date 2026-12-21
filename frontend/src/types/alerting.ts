@@ -80,6 +80,39 @@ export type AlertGroupDetails = AlertGroup & {
   oncall: GroupOncall | null;
   /** Tiến độ escalation; chỉ có khi nhóm đang Firing và Route gắn Escalation policy. */
   escalation: GroupEscalation | null;
+  /** Silence còn hiệu lực do app tạo cho nhóm trên Alertmanager. */
+  silences: Silence[];
+};
+
+/** Matcher theo API v2 của Alertmanager. */
+export type SilenceMatcher = {
+  name: string;
+  value: string;
+  isRegex: boolean;
+  isEqual: boolean;
+};
+
+/** Silence trên Alertmanager (do app tạo hoặc đồng bộ về). */
+export type Silence = {
+  integrationId: string;
+  integrationName: string;
+  silenceId: string;
+  matchers: SilenceMatcher[];
+  startsAt: string;
+  endsAt: string;
+  state: 'active' | 'pending' | 'expired';
+  createdBy: string;
+  comment: string;
+  /** null = tạo ngoài app. */
+  alertGroupId: string | null;
+  alertGroupNumber: number | null;
+  syncedAt: string;
+};
+
+export type AlertmanagerStatus = {
+  version: string | null;
+  cluster: string | null;
+  uptime: string | null;
 };
 
 /** `step`, `round` đếm từ 1. `nextAt` null = đã báo hết các bước. */
@@ -137,6 +170,14 @@ export type Integration = {
   heartbeat: Heartbeat;
   createdAt: string;
   firingAlerts: number;
+  /** Địa chỉ API Alertmanager để Silence; null = không có Silence. */
+  alertmanagerUrl: string | null;
+  alertmanagerAuth: 'none' | 'bearer';
+  /** Token ở biến môi trường `Alertmanager__Tokens__<khoá>`. */
+  alertmanagerTokenKey: string | null;
+  alertmanagerTokenPresent: boolean;
+  silenceSyncAt: string | null;
+  silenceSyncError: string | null;
 };
 
 export type Route = {
