@@ -3,6 +3,7 @@ mod audit_log;
 mod auth;
 pub mod destinations;
 mod integrations;
+mod oncall;
 mod routing;
 mod snapshots;
 mod tokens;
@@ -62,7 +63,12 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
             "/destinations/{id}",
             patch(destinations::update).delete(destinations::remove),
         )
-        .route("/destinations/{id}/test", post(destinations::test));
+        .route("/destinations/{id}/test", post(destinations::test))
+        .route("/oncall/schedules", get(oncall::list).post(oncall::create))
+        .route("/oncall/schedules/{id}", patch(oncall::update).delete(oncall::remove))
+        .route("/oncall/schedules/{id}/shifts", get(oncall::shifts))
+        .route("/oncall/schedules/{id}/overrides", post(oncall::create_override))
+        .route("/oncall/overrides/{id}", delete(oncall::delete_override));
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))

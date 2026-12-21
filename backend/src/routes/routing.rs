@@ -35,12 +35,14 @@ pub struct RouteDto {
     destination_id: Option<Uuid>,
     ack_timeout_minutes: Option<i32>,
     reminder_minutes: Option<i32>,
+    /// Lịch trực của Route: tin gốc nhóm đang mở hiện người đang trực.
+    oncall_schedule_id: Option<Uuid>,
 }
 
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
      r.is_default, r.enabled, r.created_at, r.updated_at, r.destination_id, r.ack_timeout_minutes, r.reminder_minutes, \
-     (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
+     r.oncall_schedule_id, (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
 /// `lock`: khoá dòng để đọc bản trước cho Audit log. `NO KEY UPDATE` không chặn worker (FK từ alert_groups chỉ cần
@@ -83,6 +85,9 @@ pub struct RouteInput {
     ack_timeout_minutes: Option<Option<i32>>,
     #[serde(default, deserialize_with = "double_option")]
     reminder_minutes: Option<Option<i32>>,
+    /// Không gửi = giữ nguyên; `null` = bỏ lịch trực.
+    #[serde(default, deserialize_with = "double_option")]
+    oncall_schedule_id: Option<Option<Uuid>>,
 }
 
 async fn check_destination(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
@@ -97,6 +102,21 @@ async fn check_destination(state: &AppState, id: Option<Uuid>) -> AppResult<()> 
         Ok(())
     } else {
         Err(AppError::BadRequest("Không tìm thấy Destination.".to_owned()))
+    }
+}
+
+async fn check_schedule(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM oncall_schedules WHERE id = $1)")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+    if exists {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest("Không tìm thấy lịch trực.".to_owned()))
     }
 }
 
@@ -160,12 +180,14 @@ pub async fn create(
     }
     let destination_id = body.destination_id.flatten();
     check_destination(&state, destination_id).await?;
+    let schedule_id = body.oncall_schedule_id.flatten();
+    check_schedule(&state, schedule_id).await?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, destination_id, \
-           ack_timeout_minutes, reminder_minutes) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+           ack_timeout_minutes, reminder_minutes, oncall_schedule_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(id)
     .bind(&name)
@@ -180,6 +202,7 @@ pub async fn create(
         "Ack timeout",
     )?)
     .bind(validate_optional_minutes(body.reminder_minutes.flatten(), "Reminder")?)
+    .bind(schedule_id)
     .execute(&mut *tx)
     .await?;
     let route = fetch_one(&mut tx, id, false).await?;
@@ -220,15 +243,19 @@ pub async fn update(
     let destination_id = body.destination_id.unwrap_or(current.destination_id);
     check_destination(&state, destination_id).await?;
     let destination_changed = destination_id != current.destination_id;
+    let schedule_id = body.oncall_schedule_id.unwrap_or(current.oncall_schedule_id);
+    check_schedule(&state, schedule_id).await?;
+    let schedule_changed = schedule_id != current.oncall_schedule_id;
 
     // Gán Destination tạo tin cho các nhóm đang mở: chạy dưới groups::lock như mọi đường ghi liên quan Alert Group.
-    if destination_changed {
+    if destination_changed || schedule_changed {
         groups::lock(&mut tx).await?;
     }
     // Đổi Group key không gộp / tách các nhóm đang mở: chỉ áp dụng cho alert mới.
     sqlx::query(
         "UPDATE routes SET name = $2, position = $3, matchers = $4, group_by = $5, reopen_window_minutes = $6, \
-           enabled = $7, destination_id = $8, ack_timeout_minutes = $9, reminder_minutes = $10, updated_at = now() \
+           enabled = $7, destination_id = $8, ack_timeout_minutes = $9, reminder_minutes = $10, \
+           oncall_schedule_id = $11, updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
@@ -249,12 +276,17 @@ pub async fn update(
         body.reminder_minutes.unwrap_or(current.reminder_minutes),
         "Reminder",
     )?)
+    .bind(schedule_id)
     .execute(&mut *tx)
     .await?;
     if destination_changed && destination_id.is_some() {
         // Tin đã có của nhóm cũ vẫn ở nơi cũ; chỉ nhóm đang mở chưa có tin được gửi bù tin gốc.
         let attached = messenger::attach_open_groups(&mut tx, id).await?;
         tracing::info!(route = %id, attached, "gán Destination cho Route");
+    }
+    if schedule_changed {
+        // Tin gốc nhóm đang mở thêm / bỏ / đổi dòng "Trực:".
+        crate::oncall::mark_route_groups(&mut tx, id).await?;
     }
     let after = fetch_one(&mut tx, id, false).await?;
     let entry = Entry::user(&user, "route.update", "route", id, &after.name).changes(audit::diff(

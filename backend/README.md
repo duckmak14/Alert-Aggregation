@@ -39,12 +39,12 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/webhook/alertmanager` | Bearer **token của Integration**, payload webhook chuẩn (v4). Lưu snapshot rồi trả **202**; worker xử lý sau |
 | GET | `/api/alert-groups` | lọc `status` (`open` mặc định, `all`, hoặc danh sách), `severity`, `routeId`, `integrationId`, `q`, `page`, `pageSize` |
 | GET | `/api/alert-groups/summary` | số nhóm theo trạng thái, heartbeat từng Integration, top alertname |
-| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline + `messages` (trạng thái tin Telegram, `storm` = trong tin tóm tắt bão) + `stormId` |
+| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline + `messages` (trạng thái tin Telegram, `storm` = trong tin tóm tắt bão) + `stormId` + `oncall` (người đang trực theo lịch của Route khi nhóm chưa resolve, không thì `null`) |
 | POST | `/api/alert-groups/{id}/{ack,unack,snooze,unsnooze,resolve,unresolve,notes}` | snooze: `{ minutes }` hoặc `{ until }`; notes: `{ text }` |
 | GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất |
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
-| GET / POST | `/api/routes` | Admin để tạo; trường `destinationId`, `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt) |
+| GET / POST | `/api/routes` | Admin để tạo; trường `destinationId`, `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn) |
 | PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được. Gán `destinationId` → gửi bù tin gốc cho nhóm đang mở |
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
@@ -52,6 +52,11 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | GET / POST | `/api/destinations` | GET khi đăng nhập; POST (Admin) `{ name, chatId, messageThreadId?, enabled?, stormThreshold?, stormWindowMinutes? }`; trả thêm `activeStorm` |
 | PATCH / DELETE | `/api/destinations/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
 | POST | `/api/destinations/{id}/test` | Admin, gửi tin thử ngay (cần `Telegram__BotToken`), thành công thì mở lại tin bị chặn |
+| GET / POST | `/api/oncall/schedules` | GET khi đăng nhập (kèm `current`, `next`, `members`, `routes`); POST (Admin) `{ name, memberIds, shiftDays?, handoffTime?, startDate? }` |
+| PATCH / DELETE | `/api/oncall/schedules/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
+| GET | `/api/oncall/schedules/{id}/shifts?days=14` | Các ca từ bây giờ (1–60 ngày) + ca thay tạm sắp tới |
+| POST | `/api/oncall/schedules/{id}/overrides` | `{ userId?, startsAt, endsAt }` ≤ 31 ngày; người không phải Admin chỉ tạo cho chính mình |
+| DELETE | `/api/oncall/overrides/{id}` | Admin, hoặc người trực thay / người tạo |
 
 ### Gọi API bằng Personal Access Token
 

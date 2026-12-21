@@ -562,6 +562,8 @@ pub async fn sweep(pool: &PgPool, started: Instant) -> anyhow::Result<()> {
     ack_timeouts(&mut tx).await?;
     reminders(&mut tx).await?;
     heartbeats(&mut tx, started).await?;
+    // Tới giờ bàn giao / ca thay tạm bắt đầu hoặc kết thúc: cập nhật người đang trực, sửa tin gốc nhóm đang mở.
+    crate::oncall::refresh(&mut tx, None).await?;
     crate::messenger::storm::end_quiet(&mut tx).await?;
 
     // Alert vẫn firing sau grace period của nhóm bị resolve tay (hoặc mất nhóm) → định tuyến lại.

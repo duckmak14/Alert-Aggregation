@@ -32,6 +32,7 @@ import {
   errorMessage,
   parseLabelLines,
   useDestinations,
+  useOncallSchedules,
 } from 'src/api/alerting';
 
 import Label from 'src/components/label';
@@ -58,6 +59,8 @@ type FormState = {
   ackTimeoutMinutes: string;
   /** '' = tắt. */
   reminderMinutes: string;
+  /** '' = không gắn lịch trực. */
+  oncallScheduleId: string;
 };
 
 /** '' (tắt) ⇄ null. */
@@ -73,6 +76,7 @@ const EMPTY: FormState = {
   destinationId: '',
   ackTimeoutMinutes: '',
   reminderMinutes: '',
+  oncallScheduleId: '',
 };
 
 const chips = (values: string[], empty: string) =>
@@ -102,6 +106,7 @@ export function RouteListView() {
   const { enqueueSnackbar } = useSnackbar();
   const { routes, isLoading, mutate } = useRoutes();
   const { destinations } = useDestinations();
+  const { schedules } = useOncallSchedules();
   const destinationName = (id: string | null) => destinations.find((d) => d.id === id)?.name ?? null;
 
   const [editing, setEditing] = useState<Route | 'new' | null>(null);
@@ -124,6 +129,7 @@ export function RouteListView() {
             destinationId: row.destinationId ?? '',
             ackTimeoutMinutes: row.ackTimeoutMinutes === null ? '' : String(row.ackTimeoutMinutes),
             reminderMinutes: row.reminderMinutes === null ? '' : String(row.reminderMinutes),
+            oncallScheduleId: row.oncallScheduleId ?? '',
           }
     );
   };
@@ -142,6 +148,7 @@ export function RouteListView() {
         destinationId: form.destinationId || null,
         ackTimeoutMinutes: optionalMinutes(form.ackTimeoutMinutes),
         reminderMinutes: optionalMinutes(form.reminderMinutes),
+        oncallScheduleId: form.oncallScheduleId || null,
       });
       setEditing(null);
       mutate();
@@ -213,6 +220,12 @@ export function RouteListView() {
       headerName: 'Telegram',
       width: 160,
       renderCell: ({ row }) => destinationName(row.destinationId) ?? '—',
+    },
+    {
+      field: 'oncallScheduleId',
+      headerName: 'Lịch trực',
+      width: 150,
+      renderCell: ({ row }) => schedules.find((s) => s.id === row.oncallScheduleId)?.name ?? '—',
     },
   ];
 
@@ -313,6 +326,20 @@ export function RouteListView() {
                 <MenuItem key={d.id} value={d.id}>
                   {d.name}
                   {!d.enabled && ' (tắt)'}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              select
+              label="Lịch trực"
+              value={form.oncallScheduleId}
+              onChange={(e) => setForm({ ...form, oncallScheduleId: e.target.value })}
+              helperText="Tin gốc của nhóm đang mở hiện người đang trực theo lịch này."
+            >
+              <MenuItem value="">Không gắn</MenuItem>
+              {schedules.map((s) => (
+                <MenuItem key={s.id} value={s.id}>
+                  {s.name}
                 </MenuItem>
               ))}
             </TextField>

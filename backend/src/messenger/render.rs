@@ -29,6 +29,8 @@ pub struct GroupView {
     pub owner_name: Option<String>,
     /// Người bấm Resolve gần nhất (timeline `resolved`), có thể khác Owner.
     pub resolver_name: Option<String>,
+    /// Người đang trực theo lịch của Route (L2). Chỉ hiện khi nhóm chưa resolve.
+    pub oncall_name: Option<String>,
 }
 
 pub struct AlertView {
@@ -123,10 +125,16 @@ fn status_line(g: &GroupView) -> String {
         }
         _ => "🔴 Đang firing".to_owned(),
     };
-    match &g.route_name {
+    let mut line = match &g.route_name {
         Some(route) => format!("{status} · Route: {}", escape(route)),
         None => status,
+    };
+    if g.status != "resolved"
+        && let Some(name) = &g.oncall_name
+    {
+        line.push_str(&format!(" · Trực: {}", escape(name)));
     }
+    line
 }
 
 /// Các label hiện trong khối alert, theo thứ tự của template (gộp một dòng cho gọn).
@@ -507,7 +515,20 @@ mod tests {
             route_name: Some("ocp-prod".to_owned()),
             owner_name: None,
             resolver_name: None,
+            oncall_name: None,
         }
+    }
+
+    #[test]
+    fn status_line_shows_oncall_only_while_open() {
+        let mut g = group("firing");
+        g.oncall_name = Some("Nguyễn <A>".to_owned());
+        assert_eq!(
+            status_line(&g),
+            "🔴 Đang firing · Route: ocp-prod · Trực: Nguyễn &lt;A&gt;"
+        );
+        g.status = "resolved".to_owned();
+        assert!(!status_line(&g).contains("Trực"));
     }
 
     fn alert(name: &str, pairs: &[(&str, &str)]) -> AlertView {

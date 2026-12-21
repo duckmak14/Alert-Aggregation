@@ -153,6 +153,13 @@ export function AlertDetailsView({ id }: { id: string }) {
                 </>
               )}
               {group.snoozedUntil && <> · snooze tới {fDateTime(group.snoozedUntil)}</>}
+              {group.oncall && (
+                <>
+                  {' '}
+                  · đang trực <b>{group.oncall.userName ?? 'chưa ai'}</b> (lịch {group.oncall.scheduleName}
+                  {group.oncall.userName && !group.oncall.telegramLinked && ', chưa liên kết Telegram'})
+                </>
+              )}
               {group.resolvedAt && (
                 <>
                   {' '}
