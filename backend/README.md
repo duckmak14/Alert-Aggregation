@@ -22,7 +22,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | Method | Đường dẫn | Ghi chú |
 |---|---|---|
 | GET | `/healthz` | probe |
-| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch. Rule: `deploy/k8s/monitoring.yaml` |
+| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch, nhóm đang chạy escalation (`alert_api_escalations_active`), tin riêng chờ gửi / lỗi 24 giờ (`alert_api_direct_messages{status}`). Rule: `deploy/k8s/monitoring.yaml` |
 | POST | `/api/auth/login` | `{ email, password, totpCode?, recoveryCode? }` → `{ accessToken, user }`. Đã bật TOTP mà thiếu mã → 401 `code: totp_required`; sai mã 5 lần / 15 phút → khoá 15 phút |
 | GET | `/api/auth/me` | Bearer JWT hoặc PAT; có `telegramLinked`, `mustChangePassword`, `totpEnabled`, `recoveryCodesLeft` |
 | POST | `/api/me/totp/setup`, `/api/me/totp/enable` | Bật xác thực 2 lớp (không dùng PAT): setup → `{ secret, otpauthUri, qrSvg, expiresAt }` (hết hạn 10 phút); enable `{ code }` → `{ recoveryCodes }` (10 mã, hiện một lần) |
@@ -39,12 +39,12 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/webhook/alertmanager` | Bearer **token của Integration**, payload webhook chuẩn (v4). Lưu snapshot rồi trả **202**; worker xử lý sau |
 | GET | `/api/alert-groups` | lọc `status` (`open` mặc định, `all`, hoặc danh sách), `severity`, `routeId`, `integrationId`, `q`, `page`, `pageSize` |
 | GET | `/api/alert-groups/summary` | số nhóm theo trạng thái, heartbeat từng Integration, top alertname |
-| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline + `messages` (trạng thái tin Telegram, `storm` = trong tin tóm tắt bão) + `stormId` + `oncall` (người đang trực theo lịch của Route khi nhóm chưa resolve, không thì `null`) |
+| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline + `messages` (trạng thái tin Telegram, `storm` = trong tin tóm tắt bão) + `stormId` + `oncall` (người đang trực theo lịch của Route khi nhóm chưa resolve, không thì `null`) + `escalation` (tiến độ escalation khi nhóm Firing và Route có policy: `policyName`, `step`/`steps`, `round`/`rounds`, `nextAt`; không thì `null`) |
 | POST | `/api/alert-groups/{id}/{ack,unack,snooze,unsnooze,resolve,unresolve,notes}` | snooze: `{ minutes }` hoặc `{ until }`; notes: `{ text }` |
 | GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất |
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
-| GET / POST | `/api/routes` | Admin để tạo; trường `destinationId`, `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn) |
+| GET / POST | `/api/routes` | Admin để tạo; trường `destinationId`, `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn), `escalationPolicyId` (`null` = không escalation; có thì không chạy Reminder) |
 | PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được. Gán `destinationId` → gửi bù tin gốc cho nhóm đang mở |
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
@@ -57,6 +57,8 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | GET | `/api/oncall/schedules/{id}/shifts?days=14` | Các ca từ bây giờ (1–60 ngày) + ca thay tạm sắp tới |
 | POST | `/api/oncall/schedules/{id}/overrides` | `{ userId?, startsAt, endsAt }` ≤ 31 ngày; người không phải Admin chỉ tạo cho chính mình |
 | DELETE | `/api/oncall/overrides/{id}` | Admin, hoặc người trực thay / người tạo |
+| GET / POST | `/api/escalation-policies` | GET khi đăng nhập (kèm `steps`, `routes`); POST (Admin) `{ name, repeat (0–5), steps: [{ scheduleId? \| userId?, waitMinutes (1–1440) }] }`, 1–10 bước |
+| PATCH / DELETE | `/api/escalation-policies/{id}` | Admin; gửi `steps` là thay cả danh sách; DELETE trả 409 khi Route còn dùng. DELETE lịch trực cũng trả 409 khi bước nào dùng lịch đó |
 
 ### Gọi API bằng Personal Access Token
 

@@ -291,6 +291,11 @@ fn entry_line(e: &EntryView) -> String {
             e.detail.get("count").and_then(Value::as_i64).unwrap_or(0),
             e.detail.get("max").and_then(Value::as_i64).unwrap_or(0)
         ),
+        "escalation" => escalation_line(&e.detail),
+        "escalation_exhausted" => format!(
+            "🚨 Escalation <b>{}</b> đã báo hết các bước, nhóm vẫn chưa ai nhận",
+            escape(&text("policy"))
+        ),
         "severity_raised" => format!(
             "⬆️ Mức độ tăng: {} → <b>{}</b>",
             escape(&text("from").to_uppercase()),
@@ -298,6 +303,73 @@ fn entry_line(e: &EntryView) -> String {
         ),
         other => format!("• {}", escape(other)),
     }
+}
+
+/// Người cần báo ở một bước escalation: mention (đã liên kết Telegram) hoặc tên dạng chữ.
+fn mention(detail: &Value) -> Option<String> {
+    let name = escape(detail.get("userName").and_then(Value::as_str)?);
+    Some(match detail.get("telegramUserId").and_then(Value::as_i64) {
+        Some(id) => format!("<a href=\"tg://user?id={id}\">{name}</a>"),
+        None => format!("<b>{name}</b>"),
+    })
+}
+
+/// "🔔 Escalation bước 2/3 (lượt 1/2): báo @An — lịch Ops".
+fn escalation_line(detail: &Value) -> String {
+    let int = |key: &str| detail.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let mut head = format!("🔔 Escalation bước {}/{}", int("step"), int("steps"));
+    if int("rounds") > 1 {
+        head.push_str(&format!(" (lượt {}/{})", int("round"), int("rounds")));
+    }
+    let schedule = detail
+        .get("scheduleName")
+        .and_then(Value::as_str)
+        .map(|s| format!(" — lịch {}", escape(s)))
+        .unwrap_or_default();
+    match (detail.get("reason").and_then(Value::as_str), mention(detail)) {
+        (Some("no_oncall"), _) | (_, None) => format!("{head}: không có ai đang trực{schedule}"),
+        (Some("disabled"), Some(who)) => format!("{head}: {who} đã bị khoá, không báo được{schedule}"),
+        (_, Some(who)) => format!("{head}: báo {who}{schedule}"),
+    }
+}
+
+/// Nhóm cần báo riêng cho một người (tin riêng từ bot).
+pub struct DirectView {
+    pub number: i64,
+    pub title: String,
+    pub severity: String,
+    pub firing_count: i32,
+    pub route_name: Option<String>,
+    pub destination_name: Option<String>,
+}
+
+/// Tin riêng của một bước escalation. `detail`: nội dung timeline `escalation`.
+pub fn render_direct(g: &DirectView, detail: &Value) -> String {
+    let int = |key: &str| detail.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let mut lines = vec![
+        format!("🔔 <b>Cần xử lý</b> — nhóm #{}", g.number),
+        format!("<b>{}</b>", clip(&g.title, MAX_SUMMARY)),
+        format!(
+            "Mức độ: <b>{}</b> · {} alert đang firing",
+            escape(&g.severity.to_uppercase()),
+            g.firing_count
+        ),
+    ];
+    if let Some(route) = &g.route_name {
+        lines.push(format!("Route: {}", escape(route)));
+    }
+    let policy = detail.get("policy").and_then(Value::as_str).unwrap_or("?");
+    lines.push(format!(
+        "Escalation {}: bước {}/{}",
+        escape(policy),
+        int("step"),
+        int("steps")
+    ));
+    lines.push(match &g.destination_name {
+        Some(d) => format!("Ack trong group <b>{}</b> hoặc trên web.", escape(d)),
+        None => "Ack trên web.".to_owned(),
+    });
+    lines.join("\n")
 }
 
 /// Reply cho các sự kiện loud chưa gửi: mỗi sự kiện một reply, quá `MAX_SEPARATE_REPLIES` thì gộp làm một.
@@ -831,5 +903,61 @@ mod tests {
             "quá dài: {}",
             text.len()
         );
+    }
+
+    #[test]
+    fn replies_for_escalation() {
+        let step = json!({ "policy": "P", "step": 2, "steps": 3, "round": 1, "rounds": 2, "scheduleName": "Ops <1>",
+            "userName": "An & Bình", "telegramUserId": 42, "reason": null });
+        let line = entry_line(&entry(1, "escalation", step));
+        assert_eq!(
+            line,
+            "🔔 Escalation bước 2/3 (lượt 1/2): báo <a href=\"tg://user?id=42\">An &amp; Bình</a> — lịch Ops &lt;1&gt;"
+        );
+
+        let plain = json!({ "policy": "P", "step": 1, "steps": 1, "round": 1, "rounds": 1, "userName": "An",
+            "telegramUserId": null, "reason": null });
+        assert_eq!(
+            entry_line(&entry(2, "escalation", plain)),
+            "🔔 Escalation bước 1/1: báo <b>An</b>"
+        );
+
+        let nobody = json!({ "policy": "P", "step": 1, "steps": 2, "round": 1, "rounds": 1, "scheduleName": "Ops",
+            "userName": null, "reason": "no_oncall" });
+        assert_eq!(
+            entry_line(&entry(3, "escalation", nobody)),
+            "🔔 Escalation bước 1/2: không có ai đang trực — lịch Ops"
+        );
+
+        let locked = json!({ "policy": "P", "step": 1, "steps": 1, "round": 1, "rounds": 1, "userName": "An",
+            "reason": "disabled" });
+        assert!(entry_line(&entry(4, "escalation", locked)).contains("<b>An</b> đã bị khoá"));
+
+        let done = entry_line(&entry(5, "escalation_exhausted", json!({ "policy": "P" })));
+        assert!(done.contains("đã báo hết các bước"));
+    }
+
+    #[test]
+    fn direct_message_content() {
+        let view = DirectView {
+            number: 12,
+            title: "Disk <full>".to_owned(),
+            severity: "critical".to_owned(),
+            firing_count: 3,
+            route_name: Some("Ops".to_owned()),
+            destination_name: Some("Group A".to_owned()),
+        };
+        let text = render_direct(&view, &json!({ "policy": "P1", "step": 2, "steps": 3 }));
+        assert!(text.starts_with("🔔 <b>Cần xử lý</b> — nhóm #12"));
+        assert!(text.contains("<b>Disk &lt;full&gt;</b>"));
+        assert!(text.contains("<b>CRITICAL</b> · 3 alert đang firing"));
+        assert!(text.contains("Escalation P1: bước 2/3"));
+        assert!(text.contains("Ack trong group <b>Group A</b>"));
+        let none = DirectView {
+            destination_name: None,
+            route_name: None,
+            ..view
+        };
+        assert!(render_direct(&none, &json!({})).ends_with("Ack trên web."));
     }
 }

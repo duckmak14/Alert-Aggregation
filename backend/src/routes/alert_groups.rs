@@ -289,6 +289,21 @@ pub struct GroupDetails {
     storm_id: Option<i64>,
     /// Người đang trực theo lịch của Route (L2). Chỉ có khi nhóm chưa resolve và Route gắn lịch trực.
     oncall: Option<OncallDto>,
+    /// Tiến độ escalation (L2). Chỉ có khi nhóm đang Firing và Route gắn Escalation policy.
+    escalation: Option<EscalationDto>,
+}
+
+/// `step`, `round` đếm từ 1. `nextAt` NULL = đã báo hết các bước. `step` > `steps` = đang chờ ghi "đã báo hết".
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct EscalationDto {
+    policy_id: Uuid,
+    policy_name: String,
+    step: i32,
+    steps: i64,
+    round: i32,
+    rounds: i32,
+    next_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -375,6 +390,17 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
     .fetch_optional(&state.pool)
     .await?;
 
+    let escalation: Option<EscalationDto> = sqlx::query_as(
+        "SELECT p.id AS policy_id, p.name AS policy_name, g.escalation_step + 1 AS step, \
+           (SELECT COUNT(*) FROM escalation_steps st WHERE st.policy_id = p.id) AS steps, \
+           g.escalation_round + 1 AS round, p.repeat_count + 1 AS rounds, g.next_escalation_at AS next_at \
+         FROM alert_groups g JOIN routes r ON r.id = g.route_id JOIN escalation_policies p ON p.id = r.escalation_policy_id \
+         WHERE g.id = $1 AND g.status = 'firing' AND g.escalation_step IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+
     Ok(GroupDetails {
         group,
         alerts,
@@ -382,6 +408,7 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
         messages,
         storm_id,
         oncall,
+        escalation,
     })
 }
 

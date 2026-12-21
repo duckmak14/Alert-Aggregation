@@ -64,6 +64,12 @@ pub struct Sample {
     pub telegram_oldest_pending_age: f64,
     /// Bão cảnh báo đang diễn ra (mỗi Destination tối đa một).
     pub storms_active: i64,
+    /// Nhóm đang chạy escalation (còn bước chờ chạy).
+    pub escalations_active: i64,
+    /// Tin riêng đang chờ gửi.
+    pub direct_pending: i64,
+    /// Tin riêng gửi lỗi hẳn trong 24 giờ qua (người dùng chưa mở chat với bot, đã chặn bot...).
+    pub direct_failed_24h: i64,
 }
 
 /// Giá trị label theo cú pháp text của Prometheus: thoát `\`, `"` và xuống dòng.
@@ -163,6 +169,21 @@ pub fn render(s: &Sample) -> String {
         "Bão cảnh báo đang diễn ra: nhóm mới của Destination đó gộp vào một tin tóm tắt.",
         &one(s.storms_active.to_string()),
     );
+    metric(
+        "alert_api_escalations_active",
+        "gauge",
+        "Alert Group đang chạy escalation (còn bước chờ báo).",
+        &one(s.escalations_active.to_string()),
+    );
+    metric(
+        "alert_api_direct_messages",
+        "gauge",
+        "Tin riêng escalation: pending = đang chờ gửi, failed = gửi lỗi hẳn trong 24 giờ qua.",
+        &[
+            ("{status=\"pending\"}".to_owned(), s.direct_pending.to_string()),
+            ("{status=\"failed\"}".to_owned(), s.direct_failed_24h.to_string()),
+        ],
+    );
     out
 }
 
@@ -198,6 +219,17 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
     )
     .fetch_one(pool)
     .await?;
+    let escalations_active: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM alert_groups WHERE next_escalation_at IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    let (direct_pending, direct_failed_24h): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE status = 'pending'), \
+           count(*) FILTER (WHERE status = 'failed' AND created_at > now() - interval '24 hours') \
+         FROM direct_messages WHERE status = 'pending' OR (status = 'failed' AND created_at > now() - interval '24 hours')",
+    )
+    .fetch_one(pool)
+    .await?;
 
     let body = render(&Sample {
         worker_last_run: WORKER_LAST_RUN.load(Ordering::Relaxed),
@@ -212,6 +244,9 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
         telegram_blocked: telegram_blocked + storms_blocked,
         telegram_oldest_pending_age,
         storms_active,
+        escalations_active,
+        direct_pending,
+        direct_failed_24h,
     });
     Ok((
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
@@ -242,8 +277,9 @@ mod tests {
         assert!(text.contains("alert_api_open_groups{status=\"firing\"} 4\n"));
         assert!(text.contains("alert_api_integration_heartbeat_age_seconds{integration=\"k8s \\\"a\\\"\\\\b\"} 61\n"));
         // Mỗi metric có đủ HELP và TYPE, kể cả khi không có dòng giá trị.
-        assert_eq!(text.matches("# TYPE ").count(), 11);
-        assert_eq!(text.matches("# HELP ").count(), 11);
+        assert_eq!(text.matches("# TYPE ").count(), 13);
+        assert_eq!(text.matches("# HELP ").count(), 13);
+        assert!(text.contains("alert_api_direct_messages{status=\"failed\"} 0\n"));
         assert!(text.contains("alert_api_storms_active 0\n"));
     }
 }

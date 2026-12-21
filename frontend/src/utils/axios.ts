@@ -87,6 +87,8 @@ export const endpoints = {
     shifts: (id: string) => `/api/oncall/schedules/${id}/shifts`,
     overrides: (id: string) => `/api/oncall/schedules/${id}/overrides`,
     override: (id: string) => `/api/oncall/overrides/${id}`,
+    policies: '/api/escalation-policies',
+    policy: (id: string) => `/api/escalation-policies/${id}`,
   },
   destinations: {
     list: '/api/destinations',

@@ -33,6 +33,7 @@ import {
   parseLabelLines,
   useDestinations,
   useOncallSchedules,
+  useEscalationPolicies,
 } from 'src/api/alerting';
 
 import Label from 'src/components/label';
@@ -61,6 +62,8 @@ type FormState = {
   reminderMinutes: string;
   /** '' = không gắn lịch trực. */
   oncallScheduleId: string;
+  /** '' = không escalation. */
+  escalationPolicyId: string;
 };
 
 /** '' (tắt) ⇄ null. */
@@ -77,6 +80,7 @@ const EMPTY: FormState = {
   ackTimeoutMinutes: '',
   reminderMinutes: '',
   oncallScheduleId: '',
+  escalationPolicyId: '',
 };
 
 const chips = (values: string[], empty: string) =>
@@ -107,6 +111,7 @@ export function RouteListView() {
   const { routes, isLoading, mutate } = useRoutes();
   const { destinations } = useDestinations();
   const { schedules } = useOncallSchedules();
+  const { policies } = useEscalationPolicies();
   const destinationName = (id: string | null) => destinations.find((d) => d.id === id)?.name ?? null;
 
   const [editing, setEditing] = useState<Route | 'new' | null>(null);
@@ -130,6 +135,7 @@ export function RouteListView() {
             ackTimeoutMinutes: row.ackTimeoutMinutes === null ? '' : String(row.ackTimeoutMinutes),
             reminderMinutes: row.reminderMinutes === null ? '' : String(row.reminderMinutes),
             oncallScheduleId: row.oncallScheduleId ?? '',
+            escalationPolicyId: row.escalationPolicyId ?? '',
           }
     );
   };
@@ -149,6 +155,7 @@ export function RouteListView() {
         ackTimeoutMinutes: optionalMinutes(form.ackTimeoutMinutes),
         reminderMinutes: optionalMinutes(form.reminderMinutes),
         oncallScheduleId: form.oncallScheduleId || null,
+        escalationPolicyId: form.escalationPolicyId || null,
       });
       setEditing(null);
       mutate();
@@ -226,6 +233,12 @@ export function RouteListView() {
       headerName: 'Lịch trực',
       width: 150,
       renderCell: ({ row }) => schedules.find((s) => s.id === row.oncallScheduleId)?.name ?? '—',
+    },
+    {
+      field: 'escalationPolicyId',
+      headerName: 'Escalation',
+      width: 150,
+      renderCell: ({ row }) => policies.find((p) => p.id === row.escalationPolicyId)?.name ?? '—',
     },
   ];
 
@@ -344,6 +357,20 @@ export function RouteListView() {
               ))}
             </TextField>
             <TextField
+              select
+              label="Escalation policy"
+              value={form.escalationPolicyId}
+              onChange={(e) => setForm({ ...form, escalationPolicyId: e.target.value })}
+              helperText="Nhóm firing chưa ai nhận được báo lần lượt theo các bước của policy (quản lý ở màn Lịch trực)."
+            >
+              <MenuItem value="">Không gắn</MenuItem>
+              {policies.map((p) => (
+                <MenuItem key={p.id} value={p.id}>
+                  {p.name}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
               label="Ack timeout (phút)"
               type="number"
               value={form.ackTimeoutMinutes}
@@ -355,7 +382,12 @@ export function RouteListView() {
               type="number"
               value={form.reminderMinutes}
               onChange={(e) => setForm({ ...form, reminderMinutes: e.target.value })}
-              helperText="Nhóm firing chưa ai ack thì nhắc lại mỗi chừng này phút, tối đa 3 lần. Để trống là tắt."
+              disabled={!!form.escalationPolicyId}
+              helperText={
+                form.escalationPolicyId
+                  ? 'Escalation thay cho Reminder: Route có Escalation policy thì không nhắc lại.'
+                  : 'Nhóm firing chưa ai ack thì nhắc lại mỗi chừng này phút, tối đa 3 lần. Để trống là tắt.'
+              }
             />
             {!isDefault && (
               <FormControlLabel

@@ -35,6 +35,9 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'oncall_schedule.delete': 'Xoá lịch trực',
   'oncall_override.create': 'Thêm ca trực thay',
   'oncall_override.delete': 'Xoá ca trực thay',
+  'escalation_policy.create': 'Tạo Escalation policy',
+  'escalation_policy.update': 'Sửa Escalation policy',
+  'escalation_policy.delete': 'Xoá Escalation policy',
 };
 
 /** Nguồn khác `web`: ghi chú dưới tên người làm. */
@@ -51,6 +54,7 @@ export const AUDIT_TARGET_TYPES: Record<string, string> = {
   user: 'Tài khoản',
   token: 'Token API',
   oncall_schedule: 'Lịch trực',
+  escalation_policy: 'Escalation policy',
 };
 
 const LOGIN_FAILED_REASONS: Record<string, string> = {

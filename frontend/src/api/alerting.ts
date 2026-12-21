@@ -22,6 +22,7 @@ import type {
   OncallOverride,
   CreatedApiToken,
   RouteTestResult,
+  EscalationPolicy,
   TelegramLinkCode,
   AlertGroupDetails,
   WithTemporaryPassword,
@@ -136,6 +137,8 @@ export type RouteInput = {
   reminderMinutes: number | null;
   /** `null` = không gắn lịch trực. */
   oncallScheduleId: string | null;
+  /** `null` = không escalation. */
+  escalationPolicyId: string | null;
 };
 
 export async function saveRoute(id: string | null, input: Partial<RouteInput>) {
@@ -260,6 +263,37 @@ export async function createOncallOverride(scheduleId: string, input: OncallOver
 
 export async function deleteOncallOverride(id: string) {
   await axios.delete(endpoints.oncall.override(id));
+}
+
+// ----------------------------------------------------------------------
+// Escalation policy (L2).
+
+export function useEscalationPolicies() {
+  const { data, isLoading, mutate } = useSWR<EscalationPolicy[]>(endpoints.oncall.policies, fetcher, REFRESH);
+  return { policies: data ?? [], isLoading, mutate };
+}
+
+export type EscalationStepInput = {
+  scheduleId?: string;
+  userId?: string;
+  waitMinutes: number;
+};
+
+export type EscalationPolicyInput = {
+  name: string;
+  repeat: number;
+  steps: EscalationStepInput[];
+};
+
+export async function saveEscalationPolicy(id: string | null, input: Partial<EscalationPolicyInput>) {
+  const res = id
+    ? await axios.patch<EscalationPolicy>(endpoints.oncall.policy(id), input)
+    : await axios.post<EscalationPolicy>(endpoints.oncall.policies, input);
+  return res.data;
+}
+
+export async function deleteEscalationPolicy(id: string) {
+  await axios.delete(endpoints.oncall.policy(id));
 }
 
 // ----------------------------------------------------------------------

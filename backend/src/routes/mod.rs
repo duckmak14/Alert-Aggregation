@@ -2,6 +2,7 @@ mod alert_groups;
 mod audit_log;
 mod auth;
 pub mod destinations;
+mod escalation;
 mod integrations;
 mod oncall;
 mod routing;
@@ -68,7 +69,12 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/oncall/schedules/{id}", patch(oncall::update).delete(oncall::remove))
         .route("/oncall/schedules/{id}/shifts", get(oncall::shifts))
         .route("/oncall/schedules/{id}/overrides", post(oncall::create_override))
-        .route("/oncall/overrides/{id}", delete(oncall::delete_override));
+        .route("/oncall/overrides/{id}", delete(oncall::delete_override))
+        .route("/escalation-policies", get(escalation::list).post(escalation::create))
+        .route(
+            "/escalation-policies/{id}",
+            patch(escalation::update).delete(escalation::remove),
+        );
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))

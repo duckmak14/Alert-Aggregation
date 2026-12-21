@@ -5,6 +5,7 @@ mod auth;
 mod config;
 mod db;
 mod error;
+mod escalation;
 mod groups;
 mod matchers;
 mod messenger;
