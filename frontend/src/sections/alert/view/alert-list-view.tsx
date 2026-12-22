@@ -23,6 +23,7 @@ import { fToNow } from 'src/utils/format-time';
 
 import { useAlertGroups } from 'src/api/alerting';
 
+import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
 import EmptyContent from 'src/components/empty-content';
 import { useSettingsContext } from 'src/components/settings';
@@ -60,6 +61,11 @@ const COLUMNS: GridColDef<AlertGroup>[] = [
         <Typography variant="subtitle2" noWrap>
           {row.title}
         </Typography>
+        {row.incident && row.incident.status !== 'resolved' && (
+          <Label color="error" variant="soft" sx={{ alignSelf: 'flex-start', mb: 0.25 }}>
+            INC-{row.incident.number} · {row.incident.severity.toUpperCase()}
+          </Label>
+        )}
         <Typography variant="caption" sx={{ color: 'text.secondary' }} noWrap>
           {[row.routeName, row.integrations.join(', ')].filter(Boolean).join(' · ')}
         </Typography>

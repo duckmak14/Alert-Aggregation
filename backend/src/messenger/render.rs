@@ -12,7 +12,7 @@ const MAX_ALERT_LINES: usize = 10;
 const MAX_SUMMARY: usize = 300;
 const MAX_DESCRIPTION: usize = 300;
 const MAX_ACTION: usize = 200;
-const SEPARATOR: &str = "━━━━━━━━━━━━━━━━━━━━";
+pub(super) const SEPARATOR: &str = "━━━━━━━━━━━━━━━━━━━━";
 /// Quá chừng này sự kiện loud dồn lại thì gộp thành một reply.
 pub const MAX_SEPARATE_REPLIES: usize = 5;
 const MAX_SUMMARY_LINES: usize = 20;
@@ -31,6 +31,8 @@ pub struct GroupView {
     pub resolver_name: Option<String>,
     /// Người đang trực theo lịch của Route (L2). Chỉ hiện khi nhóm chưa resolve.
     pub oncall_name: Option<String>,
+    /// Số Incident (L3) nhóm đang thuộc: thêm "Thuộc INC-N" vào dòng trạng thái.
+    pub incident_number: Option<i64>,
 }
 
 pub struct AlertView {
@@ -64,7 +66,7 @@ pub fn escape(text: &str) -> String {
 }
 
 /// Giờ Việt Nam (UTC+7), dạng `dd/MM HH:mm`.
-fn local_time(t: DateTime<Utc>) -> String {
+pub(super) fn local_time(t: DateTime<Utc>) -> String {
     t.with_timezone(&vn()).format("%d/%m %H:%M").to_string()
 }
 
@@ -78,7 +80,7 @@ fn vn() -> FixedOffset {
 }
 
 /// Cắt chuỗi tối đa `max` ký tự (thêm "…"), rồi escape.
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {
         return escape(text);
@@ -133,6 +135,9 @@ fn status_line(g: &GroupView) -> String {
         && let Some(name) = &g.oncall_name
     {
         line.push_str(&format!(" · Trực: {}", escape(name)));
+    }
+    if let Some(number) = g.incident_number {
+        line.push_str(&format!(" · Thuộc INC-{number}"));
     }
     line
 }
@@ -318,7 +323,7 @@ fn entry_line(e: &EntryView) -> String {
 }
 
 /// Người cần báo ở một bước escalation: mention (đã liên kết Telegram) hoặc tên dạng chữ.
-fn mention(detail: &Value) -> Option<String> {
+pub(super) fn mention(detail: &Value) -> Option<String> {
     let name = escape(detail.get("userName").and_then(Value::as_str)?);
     Some(match detail.get("telegramUserId").and_then(Value::as_i64) {
         Some(id) => format!("<a href=\"tg://user?id={id}\">{name}</a>"),
@@ -600,6 +605,7 @@ mod tests {
             owner_name: None,
             resolver_name: None,
             oncall_name: None,
+            incident_number: None,
         }
     }
 
@@ -613,6 +619,13 @@ mod tests {
         );
         g.status = "resolved".to_owned();
         assert!(!status_line(&g).contains("Trực"));
+    }
+
+    #[test]
+    fn status_line_shows_incident() {
+        let mut g = group("acknowledged");
+        g.incident_number = Some(12);
+        assert_eq!(status_line(&g), "🟡 Đã ack · Route: ocp-prod · Thuộc INC-12");
     }
 
     fn alert(name: &str, pairs: &[(&str, &str)]) -> AlertView {

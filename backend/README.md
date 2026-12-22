@@ -22,7 +22,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | Method | Đường dẫn | Ghi chú |
 |---|---|---|
 | GET | `/healthz` | probe |
-| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch, nhóm đang chạy escalation (`alert_api_escalations_active`), tin riêng chờ gửi / lỗi 24 giờ (`alert_api_direct_messages{status}`), silence đang hiệu lực và tuổi lần đồng bộ silence theo Integration (`alert_api_silences_active`, `alert_api_silence_sync_age_seconds`). Rule: `deploy/k8s/monitoring.yaml` |
+| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch, nhóm đang chạy escalation (`alert_api_escalations_active`), tin riêng chờ gửi / lỗi 24 giờ (`alert_api_direct_messages{status}`), silence đang hiệu lực và tuổi lần đồng bộ silence theo Integration (`alert_api_silences_active`, `alert_api_silence_sync_age_seconds`), Incident chưa Resolved theo SEV (`alert_api_incidents_open{severity}`). Rule: `deploy/k8s/monitoring.yaml` |
 | POST | `/api/auth/login` | `{ email, password, totpCode?, recoveryCode? }` → `{ accessToken, user }`. Đã bật TOTP mà thiếu mã → 401 `code: totp_required`; sai mã 5 lần / 15 phút → khoá 15 phút |
 | GET | `/api/auth/me` | Bearer JWT hoặc PAT; có `telegramLinked`, `mustChangePassword`, `totpEnabled`, `recoveryCodesLeft` |
 | POST | `/api/me/totp/setup`, `/api/me/totp/enable` | Bật xác thực 2 lớp (không dùng PAT): setup → `{ secret, otpauthUri, qrSvg, expiresAt }` (hết hạn 10 phút); enable `{ code }` → `{ recoveryCodes }` (10 mã, hiện một lần) |
@@ -64,6 +64,10 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | DELETE | `/api/oncall/overrides/{id}` | Admin, hoặc người trực thay / người tạo |
 | GET / POST | `/api/escalation-policies` | GET khi đăng nhập (kèm `steps`, `routes`); POST (Admin) `{ name, repeat (0–5), steps: [{ scheduleId? \| userId?, waitMinutes (1–1440) }] }`, 1–10 bước |
 | PATCH / DELETE | `/api/escalation-policies/{id}` | Admin; gửi `steps` là thay cả danh sách; DELETE trả 409 khi Route còn dùng. DELETE lịch trực cũng trả 409 khi bước nào dùng lịch đó |
+| GET / POST | `/api/incidents` | GET lọc `status` (`open` mặc định, `resolved`, `all`), `severity`, phân trang. POST `{ title?, severity?, summary?, commanderId?, destinationId?, alertGroupIds? }`: thiếu tiêu đề / SEV / Destination thì lấy theo nhóm đầu tiên (critical → `sev2`, còn lại `sev3`; Destination của Route), `destinationId: null` = không gửi Telegram; Chỉ huy mặc định là người khai báo |
+| GET / PATCH / DELETE | `/api/incidents/{id}` | GET kèm `groups`, `timeline`, `messages`. PATCH `{ title, severity, summary, status, commanderId, destinationId }`; Resolved chỉ mở lại về `investigating`. DELETE: Admin, gỡ các nhóm, tin Telegram đã gửi giữ nguyên |
+| POST | `/api/incidents/{id}/updates` · `/notes` | `{ text, status? }` cập nhật (reply Telegram) / `{ text }` ghi chú (chỉ web) |
+| POST / DELETE | `/api/incidents/{id}/groups`, `/api/incidents/{id}/groups/{groupId}` | `{ alertGroupIds }` (tối đa 100; nhóm thuộc Incident khác thì chuyển) / gỡ nhóm |
 
 ### Gọi API bằng Personal Access Token
 

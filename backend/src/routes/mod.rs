@@ -3,6 +3,7 @@ mod audit_log;
 mod auth;
 pub mod destinations;
 mod escalation;
+mod incidents;
 mod integrations;
 mod oncall;
 mod routing;
@@ -80,7 +81,18 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route(
             "/escalation-policies/{id}",
             patch(escalation::update).delete(escalation::remove),
-        );
+        )
+        .route("/incidents", get(incidents::list).post(incidents::create))
+        .route(
+            "/incidents/{id}",
+            get(incidents::details)
+                .patch(incidents::update)
+                .delete(incidents::remove),
+        )
+        .route("/incidents/{id}/updates", post(incidents::post_update))
+        .route("/incidents/{id}/notes", post(incidents::note))
+        .route("/incidents/{id}/groups", post(incidents::attach))
+        .route("/incidents/{id}/groups/{group_id}", delete(incidents::detach));
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))

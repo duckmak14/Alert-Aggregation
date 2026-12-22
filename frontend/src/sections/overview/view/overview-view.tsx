@@ -14,19 +14,21 @@ import { RouterLink } from 'src/routes/components';
 
 import { fToNow } from 'src/utils/format-time';
 
-import { useSummary } from 'src/api/alerting';
+import { useSummary, useIncidents } from 'src/api/alerting';
 
 import Iconify from 'src/components/iconify';
 import EmptyContent from 'src/components/empty-content';
 import { useSettingsContext } from 'src/components/settings';
 
 import { HeartbeatLabel } from 'src/sections/alert/labels';
+import { IncidentStatusLabel, IncidentSeverityLabel } from 'src/sections/incident/labels';
 
 // ----------------------------------------------------------------------
 
 export function OverviewView() {
   const settings = useSettingsContext();
   const { summary, isLoading } = useSummary();
+  const { incidents, total: openIncidents } = useIncidents({ status: 'open', pageSize: 5 });
   const totals = summary?.totals;
 
   const stats = [
@@ -70,6 +72,51 @@ export function OverviewView() {
             </Card>
           </Grid>
         ))}
+
+        {openIncidents > 0 && (
+          <Grid size={12}>
+            <Card>
+              <CardHeader
+                title={`Incident đang mở (${openIncidents})`}
+                avatar={<Iconify icon="solar:danger-triangle-bold-duotone" width={28} sx={{ color: 'error.main' }} />}
+                action={
+                  <Typography
+                    component={RouterLink}
+                    href={paths.dashboard.incidents.root}
+                    variant="body2"
+                    sx={{ color: 'text.secondary', textDecoration: 'none' }}
+                  >
+                    Xem tất cả
+                  </Typography>
+                }
+              />
+              <Stack divider={<Divider />} sx={{ mt: 2 }}>
+                {incidents.map((i) => (
+                  <Stack
+                    key={i.id}
+                    component={RouterLink}
+                    href={paths.dashboard.incidents.details(i.id)}
+                    direction="row"
+                    spacing={1.5}
+                    sx={{ alignItems: 'center', px: 3, py: 1.5, textDecoration: 'none', color: 'inherit' }}
+                  >
+                    <IncidentSeverityLabel severity={i.severity} />
+                    <Stack sx={{ flexGrow: 1, minWidth: 0 }}>
+                      <Typography variant="subtitle2" noWrap>
+                        INC-{i.number} {i.title}
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }} noWrap>
+                        Chỉ huy {i.commanderName ?? 'chưa có'} · {i.groupCount} nhóm
+                        {i.firingGroupCount > 0 && `, ${i.firingGroupCount} firing`} · mở {fToNow(i.declaredAt)}
+                      </Typography>
+                    </Stack>
+                    <IncidentStatusLabel status={i.status} />
+                  </Stack>
+                ))}
+              </Stack>
+            </Card>
+          </Grid>
+        )}
 
         <Grid size={{ xs: 12, md: 7 }}>
           <Card>

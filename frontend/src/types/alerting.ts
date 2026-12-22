@@ -27,6 +27,8 @@ export type AlertGroup = {
   updatedAt: string;
   resolvedAt: string | null;
   lastAlertAt: string;
+  /** Incident (L3) nhóm đang thuộc; `null` = không thuộc Incident nào. */
+  incident: IncidentRef | null;
 };
 
 export type Alert = {
@@ -400,4 +402,64 @@ export type EscalationPolicy = {
   routes: string[];
   createdAt: string;
   updatedAt: string;
+};
+
+// ----------------------------------------------------------------------
+// Incident (L3)
+
+export type IncidentSeverity = 'sev1' | 'sev2' | 'sev3' | 'sev4';
+export type IncidentStatus = 'investigating' | 'identified' | 'monitoring' | 'resolved';
+
+/** Incident gắn trên Alert Group. */
+export type IncidentRef = {
+  id: string;
+  number: number;
+  title: string;
+  status: IncidentStatus;
+  severity: IncidentSeverity;
+};
+
+export type Incident = {
+  id: string;
+  number: number;
+  title: string;
+  severity: IncidentSeverity;
+  status: IncidentStatus;
+  /** Mô tả ảnh hưởng. */
+  summary: string;
+  commanderId: string | null;
+  commanderName: string | null;
+  /** Nơi gửi tin Telegram; `null` = không gửi. */
+  destinationId: string | null;
+  destinationName: string | null;
+  declaredBy: string | null;
+  declaredByName: string | null;
+  declaredAt: string;
+  resolvedAt: string | null;
+  updatedAt: string;
+  groupCount: number;
+  openGroupCount: number;
+  firingGroupCount: number;
+};
+
+export type IncidentGroup = {
+  id: string;
+  number: number;
+  title: string;
+  status: GroupStatus;
+  severity: Severity;
+  firingCount: number;
+  routeName: string | null;
+  ownerName: string | null;
+  lastAlertAt: string;
+};
+
+export type IncidentMessage = Omit<GroupMessage, 'state'> & {
+  state: 'sent' | 'pending' | 'failed' | 'blocked';
+};
+
+export type IncidentDetails = Incident & {
+  groups: IncidentGroup[];
+  timeline: TimelineEntry[];
+  messages: IncidentMessage[];
 };

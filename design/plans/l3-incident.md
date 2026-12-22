@@ -1,6 +1,6 @@
 # Plan — L3 giai đoạn 1: Incident cơ bản
 
-Thiết kế: [`../L3.md`](../L3.md). Trạng thái: **chờ duyệt** (22/12/2026). Mức **Lớn**: có migration, thêm đường ghi vào
+Thiết kế: [`../L3.md`](../L3.md). Trạng thái: **đã duyệt "dùng mặc định" 22/12/2026**. Mức **Lớn**: có migration, thêm đường ghi vào
 Alert Group (gắn nhóm, dừng Escalation / Reminder), thêm loại tin Telegram.
 
 ## Phạm vi
@@ -104,3 +104,12 @@ Audit log: `incident.create|update|delete`, `incident.attach|detach`. Metrics: `
 7. Incident không tham gia bão cảnh báo (luôn có tin gốc riêng)? **Mặc định: có.**
 8. Xoá Incident chỉ Admin, và chỉ để sửa khai báo nhầm (không xoá được nếu đã có cập nhật)? **Mặc định: Admin xoá được
    mọi lúc, ghi Audit log** — đơn giản hơn; cần chặt hơn thì đổi.
+
+## Ghi chú khi code (22/12/2026)
+
+- Tin gốc Incident ghi "🕒 Khai báo 22/12 14:05" thay cho "Mở 14:05, 40 phút": thời lượng tính tới hiện tại làm nội dung đổi
+  liên tục; chỉ khi Resolved mới ghi "Đã xử lý sau …" (cố định).
+- Thêm hai loại sự kiện quiet trên timeline Incident: `summary_changed`, `destination_changed`.
+- Chọn Chỉ huy bất kỳ chỉ Admin làm được trên web (danh sách người dùng chỉ Admin xem); người khác có nút "Nhận chỉ huy".
+  API vẫn cho mọi người đăng nhập đặt `commanderId`.
+- Số `INC-N` cấp bằng `MAX(number) + 1`: xoá Incident số lớn nhất thì số đó được dùng lại (như số nhóm).
