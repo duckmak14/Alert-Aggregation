@@ -32,12 +32,14 @@ import {
   parseLabelLines,
   useIntegrations,
   IntegrationInput,
+  testAlertmanager,
   updateIntegration,
   createIntegration,
   deleteIntegration,
   rotateIntegrationToken,
 } from 'src/api/alerting';
 
+import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
 import { useSnackbar } from 'src/components/snackbar';
 import EmptyContent from 'src/components/empty-content';
@@ -57,9 +59,29 @@ const KINDS = [
   { value: 'other', label: 'Khác' },
 ];
 
-type FormState = { name: string; kind: string; cluster: string; environment: string; description: string; labels: string };
+type FormState = {
+  name: string;
+  kind: string;
+  cluster: string;
+  environment: string;
+  description: string;
+  labels: string;
+  amUrl: string;
+  amAuth: 'none' | 'bearer';
+  amKey: string;
+};
 
-const EMPTY: FormState = { name: '', kind: 'openshift', cluster: '', environment: '', description: '', labels: '' };
+const EMPTY: FormState = {
+  name: '',
+  kind: 'openshift',
+  cluster: '',
+  environment: '',
+  description: '',
+  labels: '',
+  amUrl: '',
+  amAuth: 'none',
+  amKey: '',
+};
 
 export function IntegrationListView() {
   const settings = useSettingsContext();
@@ -86,6 +108,9 @@ export function IntegrationListView() {
             environment: row.environment ?? '',
             description: row.description ?? '',
             labels: toLabelLines(row.staticLabels),
+            amUrl: row.alertmanagerUrl ?? '',
+            amAuth: row.alertmanagerAuth,
+            amKey: row.alertmanagerTokenKey ?? '',
           }
     );
   };
@@ -99,6 +124,9 @@ export function IntegrationListView() {
       environment: form.environment,
       description: form.description,
       staticLabels: parseLabelLines(form.labels),
+      alertmanagerUrl: form.amUrl.trim(),
+      alertmanagerAuth: form.amAuth,
+      alertmanagerTokenKey: form.amAuth === 'bearer' ? form.amKey.trim() : '',
     };
     try {
       if (editing === 'new') {
@@ -120,6 +148,17 @@ export function IntegrationListView() {
     try {
       await fn();
       mutate();
+    } catch (e) {
+      enqueueSnackbar(errorMessage(e), { variant: 'error' });
+    }
+  };
+
+  const testConnection = async (row: Integration) => {
+    try {
+      const status = await testAlertmanager(row.id);
+      enqueueSnackbar(
+        `Kết nối được Alertmanager ${status.version ?? ''}${status.cluster ? ` (cluster ${status.cluster})` : ''}.`
+      );
     } catch (e) {
       enqueueSnackbar(errorMessage(e), { variant: 'error' });
     }
@@ -160,6 +199,28 @@ export function IntegrationListView() {
     },
     { field: 'firingAlerts', headerName: 'Firing', width: 80, type: 'number' },
     {
+      field: 'alertmanagerUrl',
+      headerName: 'Silence',
+      width: 170,
+      sortable: false,
+      renderCell: ({ row }) => {
+        if (!row.alertmanagerUrl) return '—';
+        if (row.silenceSyncError) {
+          return (
+            <Tooltip title={row.silenceSyncError}>
+              <span>
+                <Label color="error">Đồng bộ lỗi</Label>
+              </span>
+            </Tooltip>
+          );
+        }
+        if (row.alertmanagerAuth === 'bearer' && !row.alertmanagerTokenPresent) {
+          return <Label color="warning">Thiếu token</Label>;
+        }
+        return row.silenceSyncAt ? `đồng bộ ${fToNow(row.silenceSyncAt)}` : 'chưa đồng bộ';
+      },
+    },
+    {
       field: 'enabled',
       headerName: 'Bật',
       width: 70,
@@ -175,11 +236,18 @@ export function IntegrationListView() {
     {
       field: 'actions',
       headerName: '',
-      width: 130,
+      width: 170,
       sortable: false,
       renderCell: ({ row }) =>
         isAdmin && (
           <Stack direction="row">
+            {row.alertmanagerUrl && (
+              <Tooltip title="Thử kết nối Alertmanager">
+                <IconButton onClick={() => testConnection(row)}>
+                  <Iconify icon="solar:plug-circle-bold" />
+                </IconButton>
+              </Tooltip>
+            )}
             <Tooltip title="Sửa">
               <IconButton onClick={() => openForm(row)}>
                 <Iconify icon="solar:pen-bold" />
@@ -274,6 +342,36 @@ export function IntegrationListView() {
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
             />
+            <TextField
+              label="Alertmanager URL (Silence)"
+              placeholder="http://172.16.66.99:9093"
+              helperText="Địa chỉ API Alertmanager mà backend gọi được, để tạo / gỡ silence. Để trống = không dùng Silence."
+              value={form.amUrl}
+              onChange={(e) => setForm({ ...form, amUrl: e.target.value })}
+            />
+            {form.amUrl.trim() && (
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <TextField
+                  select
+                  label="Xác thực"
+                  value={form.amAuth}
+                  onChange={(e) => setForm({ ...form, amAuth: e.target.value as FormState['amAuth'] })}
+                  sx={{ minWidth: 150 }}
+                >
+                  <MenuItem value="none">Không</MenuItem>
+                  <MenuItem value="bearer">Bearer token</MenuItem>
+                </TextField>
+                {form.amAuth === 'bearer' && (
+                  <TextField
+                    fullWidth
+                    label="Tên khoá token"
+                    value={form.amKey}
+                    onChange={(e) => setForm({ ...form, amKey: e.target.value })}
+                    helperText={`Token đặt ở biến môi trường Alertmanager__Tokens__${form.amKey.trim() || '<khoá>'} của backend, không lưu trong DB.`}
+                  />
+                )}
+              </Stack>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>

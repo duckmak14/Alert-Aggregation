@@ -58,11 +58,18 @@ export const endpoints = {
     summary: '/api/alert-groups/summary',
     details: (id: string) => `/api/alert-groups/${id}`,
     command: (id: string, command: string) => `/api/alert-groups/${id}/${command}`,
+    silence: (id: string) => `/api/alert-groups/${id}/silence`,
+    unsilence: (id: string) => `/api/alert-groups/${id}/unsilence`,
+  },
+  silences: {
+    list: '/api/silences',
+    details: (integrationId: string, silenceId: string) => `/api/silences/${integrationId}/${silenceId}`,
   },
   integrations: {
     list: '/api/integrations',
     details: (id: string) => `/api/integrations/${id}`,
     rotateToken: (id: string) => `/api/integrations/${id}/rotate-token`,
+    testAlertmanager: (id: string) => `/api/integrations/${id}/test-alertmanager`,
   },
   routes: {
     list: '/api/routes',

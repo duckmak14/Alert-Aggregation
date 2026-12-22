@@ -23,7 +23,7 @@ import { paths } from 'src/routes/paths';
 import { fToNow, fDateTime } from 'src/utils/format-time';
 
 import { useAuthContext } from 'src/auth/hooks';
-import { errorMessage, useAlertGroup, runGroupCommand } from 'src/api/alerting';
+import { errorMessage, useAlertGroup, unsilenceGroup, runGroupCommand } from 'src/api/alerting';
 
 import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
@@ -34,7 +34,8 @@ import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
 import type { Alert, GroupCommand, GroupMessage } from 'src/types/alerting';
 
-import { StatusLabel, SeverityLabel, describeTimeline } from '../labels';
+import { SilenceDialog } from '../silence-dialog';
+import { StatusLabel, SeverityLabel, formatMatcher, describeTimeline } from '../labels';
 
 // ----------------------------------------------------------------------
 
@@ -69,6 +70,19 @@ export function AlertDetailsView({ id }: { id: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [snoozeAnchor, setSnoozeAnchor] = useState<HTMLElement | null>(null);
   const [note, setNote] = useState('');
+  const [silenceOpen, setSilenceOpen] = useState(false);
+
+  const unsilence = async () => {
+    setBusy('unsilence');
+    try {
+      await unsilenceGroup(id);
+      await mutate();
+    } catch (e) {
+      enqueueSnackbar(errorMessage(e), { variant: 'error' });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const run = async (command: GroupCommand, body?: object) => {
     setBusy(command);
@@ -212,7 +226,32 @@ export function AlertDetailsView({ id }: { id: string }) {
                 Snooze
               </Button>
             )}
-            {group.status === 'snoozed' && action('unsnooze', 'Bỏ snooze', 'solar:alarm-bold')}
+            {open && group.firingCount > 0 && group.silences.length === 0 && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={!!busy}
+                startIcon={<Iconify icon="solar:bell-off-bold" />}
+                onClick={() => setSilenceOpen(true)}
+              >
+                Silence
+              </Button>
+            )}
+            {group.silences.length > 0 && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                loading={busy === 'unsilence'}
+                disabled={!!busy && busy !== 'unsilence'}
+                startIcon={<Iconify icon="solar:bell-bold" />}
+                onClick={unsilence}
+              >
+                Gỡ silence
+              </Button>
+            )}
+            {group.status === 'snoozed' && group.silences.length === 0 && action('unsnooze', 'Bỏ snooze', 'solar:alarm-bold')}
             {open && action('resolve', 'Resolve', 'solar:check-circle-bold')}
             {!open && group.resolvedBy === 'user' && action('unresolve', 'Mở lại', 'solar:restart-bold')}
           </Stack>
@@ -233,6 +272,14 @@ export function AlertDetailsView({ id }: { id: string }) {
         ))}
       </Menu>
 
+      <SilenceDialog
+        open={silenceOpen}
+        groupId={id}
+        groupKey={group.groupKey}
+        onClose={() => setSilenceOpen(false)}
+        onDone={() => mutate()}
+      />
+
       <Grid container spacing={3}>
         <Grid size={{ xs: 12, md: 7 }}>
           <Card>
@@ -246,6 +293,31 @@ export function AlertDetailsView({ id }: { id: string }) {
         </Grid>
 
         <Grid size={{ xs: 12, md: 5 }}>
+          {group.silences.length > 0 && (
+            <Card sx={{ mb: 3 }}>
+              <CardHeader title="Silence trên Alertmanager" />
+              <Stack spacing={1.5} sx={{ p: 2.5 }}>
+                {group.silences.map((s) => (
+                  <Stack key={`${s.integrationId}-${s.silenceId}`} spacing={0.5}>
+                    <Typography variant="subtitle2">{s.integrationName}</Typography>
+                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                      Hết hạn {fDateTime(s.endsAt, 'dd/MM HH:mm')} · tạo bởi {s.createdBy || '—'}
+                    </Typography>
+                    <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                      {s.matchers.map((m) => (
+                        <Chip
+                          key={m.name}
+                          size="small"
+                          variant="outlined"
+                          label={formatMatcher(m)}
+                        />
+                      ))}
+                    </Stack>
+                  </Stack>
+                ))}
+              </Stack>
+            </Card>
+          )}
           {group.messages.length > 0 && (
             <Card sx={{ mb: 3 }}>
               <CardHeader title="Telegram" />

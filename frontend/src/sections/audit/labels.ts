@@ -38,6 +38,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'escalation_policy.create': 'Tạo Escalation policy',
   'escalation_policy.update': 'Sửa Escalation policy',
   'escalation_policy.delete': 'Xoá Escalation policy',
+  'silence.create': 'Tạo silence trên Alertmanager',
+  'silence.expire': 'Gỡ silence trên Alertmanager',
 };
 
 /** Nguồn khác `web`: ghi chú dưới tên người làm. */
@@ -55,6 +57,8 @@ export const AUDIT_TARGET_TYPES: Record<string, string> = {
   token: 'Token API',
   oncall_schedule: 'Lịch trực',
   escalation_policy: 'Escalation policy',
+  silence: 'Silence',
+  alert_group: 'Alert Group',
 };
 
 const LOGIN_FAILED_REASONS: Record<string, string> = {

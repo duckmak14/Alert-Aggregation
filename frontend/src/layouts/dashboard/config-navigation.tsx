@@ -34,6 +34,11 @@ export function useNavData() {
             path: paths.dashboard.oncall,
             icon: icon('solar:calendar-bold-duotone'),
           },
+          {
+            title: 'Silences',
+            path: paths.dashboard.silences,
+            icon: icon('solar:bell-off-bold-duotone'),
+          },
         ],
       },
       {

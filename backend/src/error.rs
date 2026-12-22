@@ -17,6 +17,8 @@ pub enum AppError {
     MustChangePassword,
     /// Mật khẩu đúng nhưng tài khoản đã bật TOTP và chưa gửi mã: 401 với `code` để web hiện ô nhập mã.
     TotpRequired,
+    /// 502: hệ thống bên ngoài (Alertmanager) lỗi; thông báo đã bỏ thông tin nhạy cảm.
+    Upstream(String),
     Internal(anyhow::Error),
 }
 
@@ -34,6 +36,7 @@ impl IntoResponse for AppError {
             AppError::Denied(m) => (StatusCode::FORBIDDEN, m),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             AppError::Conflict(m) => (StatusCode::CONFLICT, m),
+            AppError::Upstream(m) => (StatusCode::BAD_GATEWAY, m),
             AppError::MustChangePassword => {
                 let message = "Cần đổi mật khẩu trước khi tiếp tục.";
                 let body = json!({ "status": 403, "message": message, "code": "must_change_password" });

@@ -296,6 +296,18 @@ fn entry_line(e: &EntryView) -> String {
             "🚨 Escalation <b>{}</b> đã báo hết các bước, nhóm vẫn chưa ai nhận",
             escape(&text("policy"))
         ),
+        "silenced" => {
+            let until = e
+                .detail
+                .get("until")
+                .and_then(Value::as_str)
+                .and_then(|t| t.parse::<DateTime<Utc>>().ok())
+                .map(local_time)
+                .unwrap_or_else(|| "?".to_owned());
+            let count = e.detail.get("silences").and_then(Value::as_array).map_or(0, Vec::len);
+            format!("🔕 Đã silence trên Alertmanager ({count}) đến {until}")
+        }
+        "silence_expired" => "🔔 Silence trên Alertmanager đã bị gỡ, nhóm firing lại".to_owned(),
         "severity_raised" => format!(
             "⬆️ Mức độ tăng: {} → <b>{}</b>",
             escape(&text("from").to_uppercase()),
@@ -935,6 +947,16 @@ mod tests {
 
         let done = entry_line(&entry(5, "escalation_exhausted", json!({ "policy": "P" })));
         assert!(done.contains("đã báo hết các bước"));
+    }
+
+    #[test]
+    fn replies_for_silence() {
+        let silenced = json!({ "until": "2026-12-21T03:00:00Z", "silences": [{}, {}] });
+        assert_eq!(
+            entry_line(&entry(1, "silenced", silenced)),
+            "🔕 Đã silence trên Alertmanager (2) đến 21/12 10:00"
+        );
+        assert!(entry_line(&entry(2, "silence_expired", json!({}))).contains("đã bị gỡ"));
     }
 
     #[test]

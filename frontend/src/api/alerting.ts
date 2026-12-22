@@ -6,6 +6,7 @@ import type {
   Page,
   Route,
   Summary,
+  Silence,
   ApiToken,
   Snapshot,
   TotpSetup,
@@ -25,6 +26,7 @@ import type {
   EscalationPolicy,
   TelegramLinkCode,
   AlertGroupDetails,
+  AlertmanagerStatus,
   WithTemporaryPassword,
 } from 'src/types/alerting';
 
@@ -94,6 +96,10 @@ export type IntegrationInput = {
   description?: string;
   staticLabels?: Record<string, string>;
   enabled?: boolean;
+  /** Chuỗi rỗng = bỏ cấu hình. */
+  alertmanagerUrl?: string;
+  alertmanagerAuth?: 'none' | 'bearer';
+  alertmanagerTokenKey?: string;
 };
 
 export async function createIntegration(input: IntegrationInput) {
@@ -113,6 +119,41 @@ export async function rotateIntegrationToken(id: string) {
 
 export async function deleteIntegration(id: string) {
   await axios.delete(endpoints.integrations.details(id));
+}
+
+export async function testAlertmanager(id: string) {
+  const res = await axios.post<AlertmanagerStatus>(endpoints.integrations.testAlertmanager(id));
+  return res.data;
+}
+
+// ----------------------------------------------------------------------
+// Silence trên Alertmanager (L2).
+
+export function useSilences(params: { integrationId?: string; state?: 'active' | 'expired' | 'all' }) {
+  const { data, isLoading, mutate } = useSWR<Silence[]>(
+    withQuery(endpoints.silences.list, params),
+    fetcher,
+    REFRESH
+  );
+  return { silences: data ?? [], isLoading, mutate };
+}
+
+export type SilenceInput = {
+  minutes?: number;
+  until?: string;
+  comment?: string;
+};
+
+export async function silenceGroup(id: string, input: SilenceInput) {
+  await axios.post(endpoints.alertGroups.silence(id), input);
+}
+
+export async function unsilenceGroup(id: string) {
+  await axios.post(endpoints.alertGroups.unsilence(id));
+}
+
+export async function expireSilence(integrationId: string, silenceId: string) {
+  await axios.delete(endpoints.silences.details(integrationId, silenceId));
 }
 
 // ----------------------------------------------------------------------

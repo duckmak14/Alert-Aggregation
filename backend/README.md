@@ -22,7 +22,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | Method | Đường dẫn | Ghi chú |
 |---|---|---|
 | GET | `/healthz` | probe |
-| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch, nhóm đang chạy escalation (`alert_api_escalations_active`), tin riêng chờ gửi / lỗi 24 giờ (`alert_api_direct_messages{status}`). Rule: `deploy/k8s/monitoring.yaml` |
+| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch, nhóm đang chạy escalation (`alert_api_escalations_active`), tin riêng chờ gửi / lỗi 24 giờ (`alert_api_direct_messages{status}`), silence đang hiệu lực và tuổi lần đồng bộ silence theo Integration (`alert_api_silences_active`, `alert_api_silence_sync_age_seconds`). Rule: `deploy/k8s/monitoring.yaml` |
 | POST | `/api/auth/login` | `{ email, password, totpCode?, recoveryCode? }` → `{ accessToken, user }`. Đã bật TOTP mà thiếu mã → 401 `code: totp_required`; sai mã 5 lần / 15 phút → khoá 15 phút |
 | GET | `/api/auth/me` | Bearer JWT hoặc PAT; có `telegramLinked`, `mustChangePassword`, `totpEnabled`, `recoveryCodesLeft` |
 | POST | `/api/me/totp/setup`, `/api/me/totp/enable` | Bật xác thực 2 lớp (không dùng PAT): setup → `{ secret, otpauthUri, qrSvg, expiresAt }` (hết hạn 10 phút); enable `{ code }` → `{ recoveryCodes }` (10 mã, hiện một lần) |
@@ -39,11 +39,16 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/webhook/alertmanager` | Bearer **token của Integration**, payload webhook chuẩn (v4). Lưu snapshot rồi trả **202**; worker xử lý sau |
 | GET | `/api/alert-groups` | lọc `status` (`open` mặc định, `all`, hoặc danh sách), `severity`, `routeId`, `integrationId`, `q`, `page`, `pageSize` |
 | GET | `/api/alert-groups/summary` | số nhóm theo trạng thái, heartbeat từng Integration, top alertname |
-| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline + `messages` (trạng thái tin Telegram, `storm` = trong tin tóm tắt bão) + `stormId` + `oncall` (người đang trực theo lịch của Route khi nhóm chưa resolve, không thì `null`) + `escalation` (tiến độ escalation khi nhóm Firing và Route có policy: `policyName`, `step`/`steps`, `round`/`rounds`, `nextAt`; không thì `null`) |
+| GET | `/api/alert-groups/{id}` | nhóm + alert + timeline + `messages` (trạng thái tin Telegram, `storm` = trong tin tóm tắt bão) + `stormId` + `oncall` (người đang trực theo lịch của Route khi nhóm chưa resolve, không thì `null`) + `escalation` (tiến độ escalation khi nhóm Firing và Route có policy: `policyName`, `step`/`steps`, `round`/`rounds`, `nextAt`; không thì `null`) + `silences` (silence còn hiệu lực do app tạo cho nhóm) |
 | POST | `/api/alert-groups/{id}/{ack,unack,snooze,unsnooze,resolve,unresolve,notes}` | snooze: `{ minutes }` hoặc `{ until }`; notes: `{ text }` |
-| GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất |
+| POST | `/api/alert-groups/{id}/silence` | `{ minutes \| until, comment? }` (1 phút – 7 ngày) → 204: tạo silence trên Alertmanager của mọi Integration có alert firing trong nhóm, nhóm thành Snoozed tới lúc hết hạn. 400 khi Integration chưa có Alertmanager URL, 502 khi Alertmanager lỗi |
+| POST | `/api/alert-groups/{id}/unsilence` | 204: gỡ silence của app cho nhóm, nhóm về Firing |
+| GET | `/api/silences` | lọc `integrationId`, `state` (`active` mặc định, `expired`, `all`); silence đồng bộ từ Alertmanager, kèm `alertGroupId` / `alertGroupNumber` nếu do app tạo |
+| DELETE | `/api/silences/{integrationId}/{silenceId}` | Admin, gỡ silence bất kỳ (kể cả tạo ngoài app) |
+| GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất. Trường Silence sync: `alertmanagerUrl` (rỗng = tắt), `alertmanagerAuth` (`none`/`bearer`), `alertmanagerTokenKey`; chỉ đọc `alertmanagerTokenPresent`, `silenceSyncAt`, `silenceSyncError` |
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
+| POST | `/api/integrations/{id}/test-alertmanager` | Admin, gọi `GET /api/v2/status` → `{ version, cluster, uptime }`, lỗi → 502 |
 | GET / POST | `/api/routes` | Admin để tạo; trường `destinationId`, `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn), `escalationPolicyId` (`null` = không escalation; có thì không chạy Reminder) |
 | PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được. Gán `destinationId` → gửi bù tin gốc cho nhóm đang mở |
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
@@ -87,6 +92,12 @@ Proxy ra ngoài: đặt `HTTPS_PROXY` / `NO_PROXY`. Tạo bot bằng BotFather, 
 
 Nút thao tác: bật `Telegram__Actions=true`; bot không được đặt webhook (`getUpdates` báo 409 nếu có). Mỗi người dùng vào
 menu tài khoản → **Liên kết Telegram**, nhắn riêng `/link <mã>` cho bot; chỉ người đã liên kết mới bấm được nút.
+
+## Silence sync (L2 giai đoạn 3)
+
+Integration có Alertmanager URL thì tạo / gỡ silence được từ web; backend đồng bộ silence 60 s/lần (một replica).
+Alertmanager cần xác thực: chọn `bearer` + tên khoá trên web, đặt token ở biến `Alertmanager__Tokens__<khoá>` (Secret)
+rồi khởi động lại pod. Token không lưu DB, không log, không trả ra API. Thiết kế: [design/L2.md](../design/L2.md).
 
 ## Cấu hình Alertmanager
 
