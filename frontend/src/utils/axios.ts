@@ -71,6 +71,15 @@ export const endpoints = {
     responders: (id: string) => `/api/incidents/${id}/responders`,
     responder: (id: string, userId: string) => `/api/incidents/${id}/responders/${userId}`,
     join: (id: string) => `/api/incidents/${id}/join`,
+    stats: '/api/incidents/stats',
+    postmortem: (id: string) => `/api/incidents/${id}/postmortem`,
+    postmortemMarkdown: (id: string) => `/api/incidents/${id}/postmortem.md`,
+    postmortemCommand: (id: string, command: 'publish' | 'unpublish') => `/api/incidents/${id}/postmortem/${command}`,
+    postmortemActions: (id: string) => `/api/incidents/${id}/postmortem/actions`,
+  },
+  postmortemActions: {
+    list: '/api/postmortem-actions',
+    details: (id: string) => `/api/postmortem-actions/${id}`,
   },
   silences: {
     list: '/api/silences',

@@ -74,6 +74,8 @@ pub struct Sample {
     pub silences: Vec<(String, i64, Option<f64>)>,
     /// Incident (L3) chưa Resolved theo mức SEV.
     pub incidents_open: Vec<(String, i64)>,
+    /// Việc cần làm sau sự cố chưa xong: (quá hạn, chưa quá hạn).
+    pub postmortem_actions_open: (i64, i64),
 }
 
 /// Giá trị label theo cú pháp text của Prometheus: thoát `\`, `"` và xuống dòng.
@@ -222,6 +224,16 @@ pub fn render(s: &Sample) -> String {
         "Incident chưa Resolved theo mức SEV.",
         &incidents,
     );
+    let (overdue, on_time) = s.postmortem_actions_open;
+    metric(
+        "alert_api_postmortem_actions_open",
+        "gauge",
+        "Việc cần làm sau sự cố chưa xong (overdue = quá hạn).",
+        &[
+            ("{overdue=\"true\"}".to_owned(), overdue.to_string()),
+            ("{overdue=\"false\"}".to_owned(), on_time.to_string()),
+        ],
+    );
     out
 }
 
@@ -282,6 +294,13 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
     )
     .fetch_all(pool)
     .await?;
+    let postmortem_actions_open: (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE due_date < (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date), \
+           count(*) FILTER (WHERE due_date IS NULL OR due_date >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) \
+         FROM postmortem_actions WHERE done_at IS NULL",
+    )
+    .fetch_one(pool)
+    .await?;
 
     let body = render(&Sample {
         worker_last_run: WORKER_LAST_RUN.load(Ordering::Relaxed),
@@ -301,6 +320,7 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
         direct_failed_24h,
         silences,
         incidents_open,
+        postmortem_actions_open,
     });
     Ok((
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
@@ -323,6 +343,7 @@ mod tests {
             heartbeats: vec![("k8s \"a\"\\b".into(), 61.2)],
             silences: vec![("am".into(), 2, Some(30.4)), ("new".into(), 0, None)],
             incidents_open: vec![("sev2".into(), 1)],
+            postmortem_actions_open: (2, 3),
             ..Sample::default()
         });
         // Vòng dispatch chưa chạy (Telegram tắt): không có dòng nào.
@@ -333,13 +354,14 @@ mod tests {
         assert!(text.contains("alert_api_open_groups{status=\"firing\"} 4\n"));
         assert!(text.contains("alert_api_integration_heartbeat_age_seconds{integration=\"k8s \\\"a\\\"\\\\b\"} 61\n"));
         // Mỗi metric có đủ HELP và TYPE, kể cả khi không có dòng giá trị.
-        assert_eq!(text.matches("# TYPE ").count(), 16);
-        assert_eq!(text.matches("# HELP ").count(), 16);
+        assert_eq!(text.matches("# TYPE ").count(), 17);
+        assert_eq!(text.matches("# HELP ").count(), 17);
         assert!(text.contains("alert_api_silences_active{integration=\"am\"} 2\n"));
         assert!(text.contains("alert_api_silence_sync_age_seconds{integration=\"am\"} 30\n"));
         assert!(!text.contains("alert_api_silence_sync_age_seconds{integration=\"new\"}"));
         assert!(text.contains("alert_api_direct_messages{status=\"failed\"} 0\n"));
         assert!(text.contains("alert_api_storms_active 0\n"));
         assert!(text.contains("alert_api_incidents_open{severity=\"sev2\"} 1\n"));
+        assert!(text.contains("alert_api_postmortem_actions_open{overdue=\"true\"} 2\n"));
     }
 }

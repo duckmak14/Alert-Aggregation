@@ -22,6 +22,7 @@ import { fToNow, fDateTime } from 'src/utils/format-time';
 
 import { useIncidents } from 'src/api/alerting';
 
+import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
 import EmptyContent from 'src/components/empty-content';
 import { useSettingsContext } from 'src/components/settings';
@@ -29,8 +30,15 @@ import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
 import type { Incident } from 'src/types/alerting';
 
+import { MyActions } from './my-actions';
 import { DeclareIncidentDialog } from '../incident-dialogs';
-import { INCIDENT_SEVERITIES, IncidentStatusLabel, IncidentSeverityLabel } from '../labels';
+import {
+  missingPostmortem,
+  INCIDENT_SEVERITIES,
+  IncidentStatusLabel,
+  IncidentSeverityLabel,
+  PostmortemStatusLabel,
+} from '../labels';
 
 // ----------------------------------------------------------------------
 
@@ -38,6 +46,7 @@ const TABS = [
   { value: 'open', label: 'Đang mở' },
   { value: 'resolved', label: 'Đã xử lý' },
   { value: 'all', label: 'Tất cả' },
+  { value: 'actions', label: 'Việc của tôi' },
 ] as const;
 
 type TabValue = (typeof TABS)[number]['value'];
@@ -47,11 +56,13 @@ export function IncidentListView() {
   const router = useRouter();
   const [tab, setTab] = useState<TabValue>('open');
   const [severity, setSeverity] = useState('');
+  const [missing, setMissing] = useState(false);
   const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 25 });
   const [declareOpen, setDeclareOpen] = useState(false);
   const { incidents, total, isLoading } = useIncidents({
-    status: tab,
+    status: tab === 'actions' ? 'open' : tab,
     severity: severity || undefined,
+    postmortem: missing ? 'missing' : undefined,
     page: paginationModel.page + 1,
     pageSize: paginationModel.pageSize,
   });
@@ -94,6 +105,19 @@ export function IncidentListView() {
     },
     { field: 'commanderName', headerName: 'Chỉ huy', width: 150, valueGetter: (v) => v ?? '—' },
     {
+      field: 'postmortemStatus',
+      headerName: 'Postmortem',
+      width: 140,
+      renderCell: ({ row }) =>
+        missingPostmortem(row) ? (
+          <Label color="warning" variant="soft" sx={{ textTransform: 'none' }}>
+            Thiếu
+          </Label>
+        ) : (
+          <PostmortemStatusLabel status={row.postmortemStatus} />
+        ),
+    },
+    {
       field: 'groupCount',
       headerName: 'Nhóm',
       width: 120,
@@ -130,14 +154,25 @@ export function IncidentListView() {
         heading="Incidents"
         links={[{ name: 'Tổng quan', href: paths.dashboard.root }, { name: 'Incidents' }]}
         action={
-          <Button
-            variant="contained"
-            color="error"
-            startIcon={<Iconify icon="solar:danger-triangle-bold" />}
-            onClick={() => setDeclareOpen(true)}
-          >
-            Khai báo Incident
-          </Button>
+          <Stack direction="row" spacing={1}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              component={RouterLink}
+              href={paths.dashboard.incidents.stats}
+              startIcon={<Iconify icon="solar:chart-square-bold" />}
+            >
+              Thống kê
+            </Button>
+            <Button
+              variant="contained"
+              color="error"
+              startIcon={<Iconify icon="solar:danger-triangle-bold" />}
+              onClick={() => setDeclareOpen(true)}
+            >
+              Khai báo Incident
+            </Button>
+          </Stack>
         }
         sx={{ mb: { xs: 3, md: 5 } }}
       />
@@ -155,49 +190,70 @@ export function IncidentListView() {
             <Tab key={t.value} value={t.value} label={t.label} />
           ))}
         </Tabs>
-        <Stack direction="row" sx={{ p: 2.5 }}>
-          <TextField
-            select
-            size="small"
-            label="Mức"
-            value={severity}
-            onChange={(e) => {
-              setSeverity(e.target.value);
-              setPaginationModel((m) => ({ ...m, page: 0 }));
-            }}
-            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
-            sx={{ minWidth: 140 }}
-          >
-            <MenuItem value="">Tất cả</MenuItem>
-            {INCIDENT_SEVERITIES.map((s) => (
-              <MenuItem key={s} value={s}>
-                {s.toUpperCase()}
-              </MenuItem>
-            ))}
-          </TextField>
-        </Stack>
-        <DataGrid
-          autoHeight
-          rows={incidents}
-          columns={columns}
-          loading={isLoading}
-          rowCount={total}
-          paginationMode="server"
-          paginationModel={paginationModel}
-          onPaginationModelChange={setPaginationModel}
-          pageSizeOptions={[25, 50, 100]}
-          getRowHeight={() => 'auto'}
-          disableRowSelectionOnClick
-          disableColumnMenu
-          sx={{ border: 0 }}
-          slots={{
-            noRowsOverlay: () => (
-              <EmptyContent
-                title={tab === 'open' ? 'Không có Incident đang mở' : 'Không có Incident'}
-              />
-            ),
-          }}
-        />
+        {tab === 'actions' ? (
+          <MyActions />
+        ) : (
+          <>
+            <Stack direction="row" spacing={2} sx={{ p: 2.5 }}>
+              <TextField
+                select
+                size="small"
+                label="Mức"
+                value={severity}
+                onChange={(e) => {
+                  setSeverity(e.target.value);
+                  setPaginationModel((m) => ({ ...m, page: 0 }));
+                }}
+                slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+                sx={{ minWidth: 140 }}
+              >
+                <MenuItem value="">Tất cả</MenuItem>
+                {INCIDENT_SEVERITIES.map((s) => (
+                  <MenuItem key={s} value={s}>
+                    {s.toUpperCase()}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                select
+                size="small"
+                label="Postmortem"
+                value={missing ? 'missing' : ''}
+                onChange={(e) => {
+                  setMissing(e.target.value === 'missing');
+                  setPaginationModel((m) => ({ ...m, page: 0 }));
+                }}
+                slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+                sx={{ minWidth: 180 }}
+              >
+                <MenuItem value="">Tất cả</MenuItem>
+                <MenuItem value="missing">Thiếu postmortem</MenuItem>
+              </TextField>
+            </Stack>
+            <DataGrid
+              autoHeight
+              rows={incidents}
+              columns={columns}
+              loading={isLoading}
+              rowCount={total}
+              paginationMode="server"
+              paginationModel={paginationModel}
+              onPaginationModelChange={setPaginationModel}
+              pageSizeOptions={[25, 50, 100]}
+              getRowHeight={() => 'auto'}
+              disableRowSelectionOnClick
+              disableColumnMenu
+              sx={{ border: 0 }}
+              slots={{
+                noRowsOverlay: () => (
+                  <EmptyContent
+                    title={tab === 'open' ? 'Không có Incident đang mở' : 'Không có Incident'}
+                  />
+                ),
+              }}
+            />
+          </>
+        )}
       </Card>
 
       <DeclareIncidentDialog

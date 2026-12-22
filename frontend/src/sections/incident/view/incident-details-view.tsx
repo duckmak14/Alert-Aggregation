@@ -61,11 +61,15 @@ import type {
 
 import { AddResponderDialog, AttachGroupsDialog } from '../incident-dialogs';
 import {
+  durationText,
+  secondsBetween,
   INCIDENT_STATUSES,
+  missingPostmortem,
   INCIDENT_SEVERITIES,
   IncidentStatusLabel,
   INCIDENT_STATUS_TEXT,
   IncidentSeverityLabel,
+  PostmortemStatusLabel,
   describeIncidentEvent,
 } from '../labels';
 
@@ -413,6 +417,46 @@ export function IncidentDetailsView({ id }: { id: string }) {
         </Grid>
 
         <Grid size={{ xs: 12, md: 5 }}>
+          <Card sx={{ mb: 3 }}>
+            <CardHeader
+              title="Postmortem"
+              action={<PostmortemStatusLabel status={incident.postmortemStatus} />}
+              sx={{ mb: 1 }}
+            />
+            <Stack spacing={1.5} sx={{ px: 2.5, pb: 2.5 }}>
+              <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                Bắt đầu {fDateTime(incident.startedAt, 'dd/MM HH:mm')} · MTTA{' '}
+                <b>{durationText(secondsBetween(incident.startedAt, incident.declaredAt))}</b>
+                {incident.resolvedAt && (
+                  <>
+                    {' '}
+                    · MTTR{' '}
+                    <b>{durationText(secondsBetween(incident.startedAt, incident.resolvedAt))}</b>
+                  </>
+                )}
+              </Typography>
+              {missingPostmortem(incident) && (
+                <Label
+                  color="warning"
+                  variant="soft"
+                  sx={{ textTransform: 'none', alignSelf: 'flex-start' }}
+                >
+                  Thiếu postmortem
+                </Label>
+              )}
+              <Button
+                variant={incident.postmortemStatus === 'none' ? 'contained' : 'outlined'}
+                color="inherit"
+                component={RouterLink}
+                href={paths.dashboard.incidents.postmortem(id)}
+                startIcon={<Iconify icon="solar:document-text-bold" />}
+                sx={{ alignSelf: 'flex-start' }}
+              >
+                {incident.postmortemStatus === 'none' ? 'Viết postmortem' : 'Mở postmortem'}
+              </Button>
+            </Stack>
+          </Card>
+
           <Card sx={{ mb: 3 }}>
             <CardHeader
               title={`Người hỗ trợ (${incident.responders.length})`}

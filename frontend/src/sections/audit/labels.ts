@@ -47,6 +47,13 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'incident.delete': 'Xoá Incident',
   'incident.responder_add': 'Thêm người hỗ trợ Incident',
   'incident.responder_remove': 'Gỡ người hỗ trợ Incident',
+  'postmortem.create': 'Tạo postmortem',
+  'postmortem.update': 'Sửa postmortem',
+  'postmortem.publish': 'Công bố postmortem',
+  'postmortem.unpublish': 'Đưa postmortem về nháp',
+  'postmortem.action_add': 'Thêm việc sau sự cố',
+  'postmortem.action_update': 'Sửa việc sau sự cố',
+  'postmortem.action_remove': 'Xoá việc sau sự cố',
 };
 
 /** Nguồn khác `web`: ghi chú dưới tên người làm. */

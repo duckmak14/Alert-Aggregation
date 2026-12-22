@@ -15,6 +15,7 @@ import type {
   UserOption,
   AlertGroup,
   AuditEntry,
+  Postmortem,
   Destination,
   Integration,
   OncallShifts,
@@ -27,10 +28,13 @@ import type {
   IncidentDetails,
   CreatedApiToken,
   RouteTestResult,
+  PostmortemAction,
   IncidentSeverity,
   EscalationPolicy,
   TelegramLinkCode,
   AlertGroupDetails,
+  IncidentMonthStats,
+  PostmortemSections,
   AlertmanagerStatus,
   WithTemporaryPassword,
 } from 'src/types/alerting';
@@ -164,7 +168,14 @@ export async function expireSilence(integrationId: string, silenceId: string) {
 // ----------------------------------------------------------------------
 // Incident (L3)
 
-export function useIncidents(params: { status?: 'open' | 'resolved' | 'all'; severity?: string; page?: number; pageSize?: number }) {
+export function useIncidents(params: {
+  status?: 'open' | 'resolved' | 'all';
+  severity?: string;
+  /** `missing`: SEV1 / SEV2 đã xử lý chưa có postmortem công bố. */
+  postmortem?: 'missing';
+  page?: number;
+  pageSize?: number;
+}) {
   const { data, isLoading, error, mutate } = useSWR<Page<Incident>>(
     withQuery(endpoints.incidents.list, params),
     fetcher,
@@ -239,6 +250,82 @@ export async function removeIncidentResponder(id: string, userId: string) {
 export async function joinIncident(id: string) {
   const res = await axios.post<IncidentDetails>(endpoints.incidents.join(id));
   return res.data;
+}
+
+// ----------------------------------------------------------------------
+// Sau sự cố (L3 giai đoạn 3)
+
+/** Postmortem của Incident; `null` khi chưa có (API trả 404). */
+export function usePostmortem(id: string) {
+  const { data, isLoading, error, mutate } = useSWR<Postmortem | null>(
+    endpoints.incidents.postmortem(id),
+    async (url: string) => {
+      try {
+        return await fetcher(url);
+      } catch (e) {
+        if ((e as { status?: number })?.status === 404) return null;
+        throw e;
+      }
+    },
+    REFRESH
+  );
+  return { postmortem: data, isLoading, error, mutate };
+}
+
+/** Tạo / sửa postmortem; chỉ gửi các ô cần đổi. `startedAt`: thời điểm sự cố bắt đầu (ISO). */
+export async function savePostmortem(id: string, input: Partial<PostmortemSections> & { startedAt?: string }) {
+  const res = await axios.put<Postmortem>(endpoints.incidents.postmortem(id), input);
+  return res.data;
+}
+
+export async function setPostmortemPublished(id: string, published: boolean) {
+  const res = await axios.post<Postmortem>(endpoints.incidents.postmortemCommand(id, published ? 'publish' : 'unpublish'));
+  return res.data;
+}
+
+/** Tải file `INC-N-postmortem.md`. */
+export async function downloadPostmortemMarkdown(id: string, number: number) {
+  const res = await axios.get<Blob>(endpoints.incidents.postmortemMarkdown(id), { responseType: 'blob' });
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `INC-${number}-postmortem.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export type PostmortemActionInput = { title: string; ownerId: string | null; dueDate: string | null };
+
+export async function addPostmortemAction(id: string, input: PostmortemActionInput) {
+  const res = await axios.post<Postmortem>(endpoints.incidents.postmortemActions(id), input);
+  return res.data;
+}
+
+export async function updatePostmortemAction(actionId: string, input: Partial<PostmortemActionInput> & { done?: boolean }) {
+  const res = await axios.patch<PostmortemAction>(endpoints.postmortemActions.details(actionId), input);
+  return res.data;
+}
+
+export async function deletePostmortemAction(actionId: string) {
+  await axios.delete(endpoints.postmortemActions.details(actionId));
+}
+
+export function usePostmortemActions(params: { owner?: 'me' | 'all'; status?: 'open' | 'overdue' | 'done' | 'all' }) {
+  const { data, isLoading, mutate } = useSWR<PostmortemAction[]>(
+    withQuery(endpoints.postmortemActions.list, params),
+    fetcher,
+    REFRESH
+  );
+  return { actions: data ?? [], isLoading, mutate };
+}
+
+export function useIncidentStats(months: number) {
+  const { data, isLoading } = useSWR<IncidentMonthStats[]>(
+    withQuery(endpoints.incidents.stats, { months }),
+    fetcher,
+    REFRESH
+  );
+  return { stats: data ?? [], isLoading };
 }
 
 // ----------------------------------------------------------------------
