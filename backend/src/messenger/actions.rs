@@ -1,7 +1,8 @@
 //! Nút thao tác dưới tin gốc (giai đoạn 3 "Act"): dựng `inline_keyboard` và đọc lại `callback_data`. Hàm thuần.
 //!
-//! `callback_data` (Telegram giới hạn 64 byte): `v1:<lệnh>:<group_messages.id>[:<phút>]`. Không tin dữ liệu này:
-//! nơi xử lý phải kiểm `group_messages.id` khớp đúng chat + message đã gửi callback.
+//! `callback_data` (Telegram giới hạn 64 byte): `v1:<lệnh>:<id>[:<phút>]`; `id` là `group_messages.id`, riêng `join` là
+//! `direct_messages.id` (tin riêng báo người hỗ trợ Incident). Không tin dữ liệu này: nơi xử lý phải kiểm `id` khớp đúng
+//! chat + message đã gửi callback.
 use serde_json::{json, Value};
 
 /// Lựa chọn snooze (phút) trong menu `Snooze ▾`.
@@ -16,8 +17,22 @@ pub enum Callback {
     Snooze(i64),
     Unsnooze,
     Resolve,
-    /// Đóng menu snooze, về bàn phím thường.
+    /// Đóng menu (snooze / khai báo Incident), về bàn phím thường.
     Back,
+    /// Mở bước xác nhận khai báo Incident cho nhóm (L3).
+    IncidentMenu,
+    /// Xác nhận khai báo Incident.
+    Declare,
+    /// Người hỗ trợ bấm Tham gia trên tin riêng (`id` = `direct_messages.id`).
+    Join,
+}
+
+/// Menu đang mở dưới tin gốc nhóm.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Menu {
+    None,
+    Snooze,
+    Incident,
 }
 
 impl Callback {
@@ -30,6 +45,9 @@ impl Callback {
             Callback::Unsnooze => "unsnz".to_owned(),
             Callback::Resolve => "res".to_owned(),
             Callback::Back => "back".to_owned(),
+            Callback::IncidentMenu => "incm".to_owned(),
+            Callback::Declare => "inc".to_owned(),
+            Callback::Join => "join".to_owned(),
         }
     }
 
@@ -66,6 +84,9 @@ pub fn parse(data: &str) -> Option<(i64, Callback)> {
         ("unsnz", None) => Callback::Unsnooze,
         ("res", None) => Callback::Resolve,
         ("back", None) => Callback::Back,
+        ("incm", None) => Callback::IncidentMenu,
+        ("inc", None) => Callback::Declare,
+        ("join", None) => Callback::Join,
         _ => return None,
     };
     Some((id, callback))
@@ -76,10 +97,18 @@ fn button(label: &str, callback: Callback, id: i64) -> Value {
 }
 
 /// Bàn phím theo trạng thái nhóm. `None` = không có nút (nhóm đã resolve, hoặc trạng thái lạ).
-/// `snooze_menu`: đang mở menu chọn thời gian snooze.
-pub fn keyboard(status: &str, group_message_id: i64, snooze_menu: bool) -> Option<Value> {
+/// `can_declare`: nhóm chưa thuộc Incident đang mở → thêm hàng nút `🚨 Incident` (L3).
+pub fn keyboard(status: &str, group_message_id: i64, menu: Menu, can_declare: bool) -> Option<Value> {
     let id = group_message_id;
-    if snooze_menu && matches!(status, "firing" | "acknowledged") {
+    let open = matches!(status, "firing" | "acknowledged" | "snoozed");
+    if menu == Menu::Incident && open && can_declare {
+        let row = vec![
+            button("✅ Khai báo Incident", Callback::Declare, id),
+            button("Huỷ", Callback::Back, id),
+        ];
+        return Some(json!({ "inline_keyboard": [row] }));
+    }
+    if menu == Menu::Snooze && matches!(status, "firing" | "acknowledged") {
         let mut row: Vec<Value> = SNOOZE_CHOICES
             .iter()
             .map(|(m, label)| button(label, Callback::Snooze(*m), id))
@@ -104,7 +133,16 @@ pub fn keyboard(status: &str, group_message_id: i64, snooze_menu: bool) -> Optio
         ],
         _ => return None,
     };
+    if can_declare {
+        let incident = vec![button("🚨 Incident", Callback::IncidentMenu, id)];
+        return Some(json!({ "inline_keyboard": [row, incident] }));
+    }
     Some(json!({ "inline_keyboard": [row] }))
+}
+
+/// Nút dưới tin riêng báo người hỗ trợ.
+pub fn join_keyboard(direct_message_id: i64) -> Value {
+    json!({ "inline_keyboard": [[button("🙋 Tham gia", Callback::Join, direct_message_id)]] })
 }
 
 #[cfg(test)]
@@ -123,21 +161,45 @@ mod tests {
     #[test]
     fn keyboard_by_status() {
         assert_eq!(
-            labels(&keyboard("firing", 7, false).unwrap()),
+            labels(&keyboard("firing", 7, Menu::None, false).unwrap()),
             ["Ack", "Snooze ▾", "Resolve"]
         );
         assert_eq!(
-            labels(&keyboard("acknowledged", 7, false).unwrap()),
+            labels(&keyboard("acknowledged", 7, Menu::None, false).unwrap()),
             ["Unack", "Snooze ▾", "Resolve"]
         );
-        assert_eq!(labels(&keyboard("snoozed", 7, false).unwrap()), ["Unsnooze", "Resolve"]);
-        assert_eq!(keyboard("resolved", 7, false), None);
         assert_eq!(
-            labels(&keyboard("firing", 7, true).unwrap()),
+            labels(&keyboard("snoozed", 7, Menu::None, false).unwrap()),
+            ["Unsnooze", "Resolve"]
+        );
+        assert_eq!(keyboard("resolved", 7, Menu::None, false), None);
+        assert_eq!(
+            labels(&keyboard("firing", 7, Menu::Snooze, false).unwrap()),
             ["1 giờ", "4 giờ", "24 giờ", "Huỷ"]
         );
         // Nhóm snoozed không mở menu snooze nữa.
-        assert_eq!(labels(&keyboard("snoozed", 7, true).unwrap()), ["Unsnooze", "Resolve"]);
+        assert_eq!(
+            labels(&keyboard("snoozed", 7, Menu::Snooze, false).unwrap()),
+            ["Unsnooze", "Resolve"]
+        );
+    }
+
+    #[test]
+    fn incident_button_and_confirm_menu() {
+        let k = keyboard("acknowledged", 7, Menu::None, true).unwrap();
+        assert_eq!(labels(&k), ["Unack", "Snooze ▾", "Resolve"]);
+        assert_eq!(k["inline_keyboard"][1][0]["text"], "🚨 Incident");
+        assert_eq!(k["inline_keyboard"][1][0]["callback_data"], "v1:incm:7");
+        assert_eq!(
+            labels(&keyboard("firing", 7, Menu::Incident, true).unwrap()),
+            ["✅ Khai báo Incident", "Huỷ"]
+        );
+        // Đã thuộc Incident mở: không có nút, menu cũ quay về bàn phím thường.
+        let k = keyboard("firing", 7, Menu::Incident, false).unwrap();
+        assert_eq!(labels(&k), ["Ack", "Snooze ▾", "Resolve"]);
+        assert!(k["inline_keyboard"].get(1).is_none());
+        assert_eq!(keyboard("resolved", 7, Menu::None, true), None);
+        assert_eq!(join_keyboard(9)["inline_keyboard"][0][0]["callback_data"], "v1:join:9");
     }
 
     #[test]
@@ -151,6 +213,9 @@ mod tests {
             Callback::Unsnooze,
             Callback::Resolve,
             Callback::Back,
+            Callback::IncidentMenu,
+            Callback::Declare,
+            Callback::Join,
         ] {
             let data = cb.data(id);
             assert!(data.len() <= 64, "{data} quá 64 byte");

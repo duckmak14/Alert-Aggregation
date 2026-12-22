@@ -8,6 +8,8 @@ const MAX_GROUPS: usize = 10;
 const MAX_SUMMARY: usize = 500;
 const MAX_UPDATE: usize = 1500;
 const MAX_SUMMARY_LINES: usize = 20;
+/// Số người hỗ trợ liệt kê trên tin gốc; còn lại "+N".
+const MAX_RESPONDERS: usize = 10;
 
 pub struct IncidentView {
     pub number: i64,
@@ -18,6 +20,8 @@ pub struct IncidentView {
     pub commander_name: Option<String>,
     pub declared_at: DateTime<Utc>,
     pub resolved_at: Option<DateTime<Utc>>,
+    /// Người hỗ trợ: (tên, đã tham gia).
+    pub responders: Vec<(String, bool)>,
 }
 
 pub struct IncidentGroupView {
@@ -93,6 +97,24 @@ pub fn render_root(i: &IncidentView, groups: &[IncidentGroupView]) -> String {
         };
         lines.push(format!("🔗 Nhóm: {}{state}", numbers.join(", ")));
     }
+    if !i.responders.is_empty() {
+        let mut names: Vec<String> = i
+            .responders
+            .iter()
+            .take(MAX_RESPONDERS)
+            .map(|(name, joined)| {
+                if *joined {
+                    format!("{} ✓", escape(name))
+                } else {
+                    escape(name)
+                }
+            })
+            .collect();
+        if i.responders.len() > MAX_RESPONDERS {
+            names.push(format!("+{}", i.responders.len() - MAX_RESPONDERS));
+        }
+        lines.push(format!("👥 Hỗ trợ: {}", names.join(", ")));
+    }
     if !i.summary.trim().is_empty() {
         lines.push(format!("📝 {}", clip(&i.summary, MAX_SUMMARY)));
     }
@@ -125,6 +147,13 @@ pub fn entry_line(e: &EntryView) -> String {
             };
             format!("📣 <b>Cập nhật</b>{status}\n{}", clip(&text("text"), MAX_UPDATE))
         }
+        "responder_added" => {
+            let who = mention(&e.detail).unwrap_or_else(|| "?".to_owned());
+            match e.detail.get("scheduleName").and_then(Value::as_str) {
+                Some(schedule) => format!("🙋 Mời hỗ trợ: {who} (đang trực lịch {})", escape(schedule)),
+                None => format!("🙋 Mời hỗ trợ: {who}"),
+            }
+        }
         "group_attached" => format!(
             "🔗 Gắn nhóm <b>#{}</b> {}",
             e.detail.get("number").and_then(Value::as_i64).unwrap_or(0),
@@ -132,6 +161,39 @@ pub fn entry_line(e: &EntryView) -> String {
         ),
         other => format!("• {}", escape(other)),
     }
+}
+
+pub struct ResponderDirectView {
+    pub number: i64,
+    pub title: String,
+    pub severity: String,
+    pub status: String,
+    pub commander_name: Option<String>,
+    pub destination_name: Option<String>,
+}
+
+/// Tin riêng mời người hỗ trợ. `detail`: sự kiện `responder_added`.
+pub fn render_responder_direct(i: &ResponderDirectView, detail: &Value) -> String {
+    let mut lines = vec![
+        format!(
+            "🙋 <b>Mời hỗ trợ INC-{} · {} · {}</b>",
+            i.number,
+            sev(&i.severity),
+            status_text(&i.status)
+        ),
+        format!("<b>{}</b>", clip(&i.title, 200)),
+    ];
+    if let Some(name) = &i.commander_name {
+        lines.push(format!("🎖 Chỉ huy: {}", escape(name)));
+    }
+    if let Some(schedule) = detail.get("scheduleName").and_then(Value::as_str) {
+        lines.push(format!("Bạn đang trực lịch {}.", escape(schedule)));
+    }
+    lines.push(match &i.destination_name {
+        Some(d) => format!("Theo dõi trong group <b>{}</b> hoặc trên web.", escape(d)),
+        None => "Theo dõi trên web.".to_owned(),
+    });
+    lines.join("\n")
 }
 
 /// Như `render::render_replies`, với dòng của Incident.
@@ -171,6 +233,7 @@ mod tests {
             commander_name: Some("An".to_owned()),
             declared_at: at(7, 5),
             resolved_at: (status == "resolved").then(|| at(8, 25)),
+            responders: Vec::new(),
         }
     }
 
@@ -263,6 +326,40 @@ mod tests {
                 json!({ "number": 31, "title": "KubePodCrashLooping" })
             ),
             "🔗 Gắn nhóm <b>#31</b> KubePodCrashLooping"
+        );
+    }
+
+    #[test]
+    fn root_lists_responders_with_joined_mark() {
+        let mut i = incident("identified");
+        i.responders = vec![("Bình".to_owned(), true), ("<Cường>".to_owned(), false)];
+        let text = render_root(&i, &[]);
+        assert!(text.contains("\n👥 Hỗ trợ: Bình ✓, &lt;Cường&gt;\n"), "{text}");
+    }
+
+    #[test]
+    fn responder_reply_and_direct_message() {
+        let e = EntryView {
+            id: 1,
+            kind: "responder_added".to_owned(),
+            detail: json!({ "userName": "Bình", "telegramUserId": 42, "scheduleName": "Ops" }),
+        };
+        assert_eq!(
+            entry_line(&e),
+            "🙋 Mời hỗ trợ: <a href=\"tg://user?id=42\">Bình</a> (đang trực lịch Ops)"
+        );
+        let view = ResponderDirectView {
+            number: 12,
+            title: "DB chậm".to_owned(),
+            severity: "sev2".to_owned(),
+            status: "investigating".to_owned(),
+            commander_name: Some("An".to_owned()),
+            destination_name: Some("Ops".to_owned()),
+        };
+        assert_eq!(
+            render_responder_direct(&view, &json!({})),
+            "🙋 <b>Mời hỗ trợ INC-12 · SEV2 · Đang điều tra</b>\n<b>DB chậm</b>\n🎖 Chỉ huy: An\n\
+             Theo dõi trong group <b>Ops</b> hoặc trên web."
         );
     }
 }

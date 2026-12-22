@@ -68,6 +68,22 @@ pub async fn list(current: CurrentUser, State(state): State<AppState>) -> AppRes
     Ok(Json(items))
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+pub struct UserOption {
+    id: Uuid,
+    name: String,
+}
+
+/// Danh sách rút gọn (id, tên) người dùng đang hoạt động, cho mọi người đăng nhập: chọn Chỉ huy / người hỗ trợ Incident.
+pub async fn options(_current: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<UserOption>>> {
+    let items = sqlx::query_as(
+        "SELECT id, display_name AS name FROM users WHERE disabled_at IS NULL ORDER BY lower(display_name), email",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(items))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateUser {

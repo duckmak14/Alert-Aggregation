@@ -12,6 +12,7 @@ import type {
   Incident,
   TotpSetup,
   UserAdmin,
+  UserOption,
   AlertGroup,
   AuditEntry,
   Destination,
@@ -222,6 +223,22 @@ export async function detachIncidentGroup(id: string, groupId: string) {
 
 export async function deleteIncident(id: string) {
   await axios.delete(endpoints.incidents.details(id));
+}
+
+/** Thêm người hỗ trợ: theo người (`userId`) hoặc người đang trực của lịch (`scheduleId`). */
+export async function addIncidentResponder(id: string, target: { userId: string } | { scheduleId: string }) {
+  const res = await axios.post<IncidentDetails>(endpoints.incidents.responders(id), target);
+  return res.data;
+}
+
+export async function removeIncidentResponder(id: string, userId: string) {
+  const res = await axios.delete<IncidentDetails>(endpoints.incidents.responder(id, userId));
+  return res.data;
+}
+
+export async function joinIncident(id: string) {
+  const res = await axios.post<IncidentDetails>(endpoints.incidents.join(id));
+  return res.data;
 }
 
 // ----------------------------------------------------------------------
@@ -466,6 +483,12 @@ export function useAuditLog(filters: AuditFilters, enabled: boolean) {
     REFRESH
   );
   return { entries: data?.items ?? [], total: data?.total ?? 0, isLoading };
+}
+
+/** Danh sách rút gọn người dùng đang hoạt động, cho mọi người đăng nhập (chọn Chỉ huy / người hỗ trợ). */
+export function useUserOptions() {
+  const { data, isLoading } = useSWR<UserOption[]>(endpoints.users.options, fetcher, REFRESH);
+  return { users: data ?? [], isLoading };
 }
 
 /** `enabled = false` (không phải Admin): không gọi API, tránh 403. */

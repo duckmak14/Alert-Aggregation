@@ -25,7 +25,7 @@ import { RouterLink } from 'src/routes/components';
 import { fToNow, fDateTime } from 'src/utils/format-time';
 
 import { useAuthContext } from 'src/auth/hooks';
-import { errorMessage, useAlertGroup, unsilenceGroup, runGroupCommand } from 'src/api/alerting';
+import { errorMessage, useAlertGroup, unsilenceGroup, runGroupCommand, attachIncidentGroups } from 'src/api/alerting';
 
 import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
@@ -84,6 +84,18 @@ export function AlertDetailsView({ id }: { id: string }) {
     setBusy('unsilence');
     try {
       await unsilenceGroup(id);
+      await mutate();
+    } catch (e) {
+      enqueueSnackbar(errorMessage(e), { variant: 'error' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const attachSuggested = async (incidentId: string) => {
+    setBusy('suggested');
+    try {
+      await attachIncidentGroups(incidentId, [id]);
       await mutate();
     } catch (e) {
       enqueueSnackbar(errorMessage(e), { variant: 'error' });
@@ -214,6 +226,31 @@ export function AlertDetailsView({ id }: { id: string }) {
                 </Link>
                 <IncidentSeverityLabel severity={group.incident.severity} />
                 <IncidentStatusLabel status={group.incident.status} />
+              </Stack>
+            )}
+            {group.suggestedIncident && (
+              <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                  Có thể thuộc
+                </Typography>
+                <Link
+                  component={RouterLink}
+                  href={paths.dashboard.incidents.details(group.suggestedIncident.id)}
+                  variant="subtitle2"
+                >
+                  INC-{group.suggestedIncident.number} {group.suggestedIncident.title}
+                </Link>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                  (cùng cluster và namespace)
+                </Typography>
+                <Button
+                  size="small"
+                  loading={busy === 'suggested'}
+                  disabled={!!busy && busy !== 'suggested'}
+                  onClick={() => group.suggestedIncident && attachSuggested(group.suggestedIncident.id)}
+                >
+                  Gắn
+                </Button>
               </Stack>
             )}
             <Stack direction="row" spacing={0.5} useFlexGap sx={{

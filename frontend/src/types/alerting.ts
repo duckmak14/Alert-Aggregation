@@ -84,6 +84,8 @@ export type AlertGroupDetails = AlertGroup & {
   escalation: GroupEscalation | null;
   /** Silence còn hiệu lực do app tạo cho nhóm trên Alertmanager. */
   silences: Silence[];
+  /** Incident đang mở có nhóm cùng `cluster` + `namespace` (gợi ý gắn). */
+  suggestedIncident: { id: string; number: number; title: string } | null;
 };
 
 /** Matcher theo API v2 của Alertmanager. */
@@ -458,8 +460,30 @@ export type IncidentMessage = Omit<GroupMessage, 'state'> & {
   state: 'sent' | 'pending' | 'failed' | 'blocked';
 };
 
+/** Người hỗ trợ Incident (L3 giai đoạn 2). */
+export type IncidentResponder = {
+  userId: string;
+  userName: string;
+  telegramLinked: boolean;
+  /** `user`: thêm theo người; `schedule`: người đang trực của lịch lúc thêm; `self`: tự tham gia. */
+  via: 'user' | 'schedule' | 'self';
+  scheduleName: string | null;
+  addedByName: string | null;
+  addedAt: string;
+  joinedAt: string | null;
+};
+
 export type IncidentDetails = Incident & {
   groups: IncidentGroup[];
+  responders: IncidentResponder[];
+  /** Nhóm đang mở, chưa thuộc Incident mở, cùng `cluster` + `namespace` với một nhóm của Incident. */
+  suggestedGroups: IncidentGroup[];
   timeline: TimelineEntry[];
   messages: IncidentMessage[];
+};
+
+/** Danh sách rút gọn người dùng đang hoạt động (mọi người đăng nhập xem được). */
+export type UserOption = {
+  id: string;
+  name: string;
 };

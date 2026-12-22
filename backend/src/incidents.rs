@@ -213,6 +213,178 @@ pub async fn detach_group(
     Ok(())
 }
 
+// ----------------------------------------------------------------------
+// Người hỗ trợ (L3 giai đoạn 2).
+
+/// Cách thêm người hỗ trợ.
+pub enum ResponderVia {
+    User,
+    /// Người đang trực của lịch lúc thêm.
+    Schedule {
+        id: Uuid,
+        name: String,
+    },
+}
+
+#[derive(FromRow)]
+struct UserRow {
+    display_name: String,
+    telegram_user_id: Option<i64>,
+}
+
+async fn user_row(conn: &mut PgConnection, user_id: Uuid) -> AppResult<UserRow> {
+    sqlx::query_as("SELECT display_name, telegram_user_id FROM users WHERE id = $1 AND disabled_at IS NULL")
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| bad("Người dùng không tồn tại hoặc đã bị khoá."))
+}
+
+async fn ensure_open(conn: &mut PgConnection, incident: &IncidentRef) -> AppResult<()> {
+    let status: String = sqlx::query_scalar("SELECT status FROM incidents WHERE id = $1")
+        .bind(incident.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if status == "resolved" {
+        return Err(AppError::Conflict(format!("INC-{} đã xử lý.", incident.number)));
+    }
+    Ok(())
+}
+
+/// Thêm người hỗ trợ: sự kiện loud (reply có mention) + tin riêng có nút Tham gia (khi đã liên kết Telegram và không
+/// phải tự thêm chính mình). Gọi dưới `groups::lock`.
+pub async fn add_responder(
+    conn: &mut PgConnection,
+    incident: &IncidentRef,
+    user_id: Uuid,
+    actor: Uuid,
+    via: ResponderVia,
+    source: Option<&str>,
+) -> AppResult<()> {
+    ensure_open(conn, incident).await?;
+    let user = user_row(conn, user_id).await?;
+    let (via_name, schedule_id, schedule_name) = match &via {
+        ResponderVia::User => ("user", None, None),
+        ResponderVia::Schedule { id, name } => ("schedule", Some(*id), Some(name.clone())),
+    };
+    let inserted = sqlx::query(
+        "INSERT INTO incident_responders (incident_id, user_id, added_by, via, schedule_id, schedule_name) \
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+    )
+    .bind(incident.id)
+    .bind(user_id)
+    .bind(actor)
+    .bind(via_name)
+    .bind(schedule_id)
+    .bind(&schedule_name)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if inserted == 0 {
+        return Err(AppError::Conflict(format!(
+            "{} đã là người hỗ trợ của INC-{}.",
+            user.display_name, incident.number
+        )));
+    }
+    let mut detail = json!({
+        "userId": user_id,
+        "userName": user.display_name,
+        "telegramUserId": user.telegram_user_id,
+        "scheduleName": schedule_name,
+    });
+    if let Some(source) = source {
+        detail["via"] = json!(source);
+    }
+    let entry = event(conn, incident.id, "responder_added", true, Some(actor), detail).await?;
+    if let (Some(telegram), true) = (user.telegram_user_id, user_id != actor) {
+        sqlx::query(
+            "INSERT INTO direct_messages (incident_id, user_id, telegram_user_id, timeline_entry_id) \
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(incident.id)
+        .bind(user_id)
+        .bind(telegram)
+        .bind(entry)
+        .execute(&mut *conn)
+        .await?;
+        crate::messenger::notify(conn).await?;
+    }
+    Ok(())
+}
+
+/// Gỡ người hỗ trợ (quiet). Gọi dưới `groups::lock`.
+pub async fn remove_responder(
+    conn: &mut PgConnection,
+    incident: &IncidentRef,
+    user_id: Uuid,
+    actor: Uuid,
+) -> AppResult<String> {
+    let name: String = sqlx::query_scalar(
+        "DELETE FROM incident_responders r USING users u \
+         WHERE r.incident_id = $1 AND r.user_id = $2 AND u.id = r.user_id RETURNING u.display_name",
+    )
+    .bind(incident.id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Người này không phải người hỗ trợ của Incident.".to_owned()))?;
+    // Tin riêng chưa gửi thì thôi gửi.
+    sqlx::query(
+        "UPDATE direct_messages SET status = 'skipped' WHERE incident_id = $1 AND user_id = $2 AND status = 'pending'",
+    )
+    .bind(incident.id)
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
+    let detail = json!({ "userId": user_id, "userName": name });
+    event(conn, incident.id, "responder_removed", false, Some(actor), detail).await?;
+    Ok(name)
+}
+
+/// Người dùng tự tham gia Incident (chưa là người hỗ trợ thì thêm luôn). Trả `false` nếu đã tham gia từ trước.
+/// Gọi dưới `groups::lock`.
+pub async fn join(
+    conn: &mut PgConnection,
+    incident: &IncidentRef,
+    user_id: Uuid,
+    source: Option<&str>,
+) -> AppResult<bool> {
+    ensure_open(conn, incident).await?;
+    let user = user_row(conn, user_id).await?;
+    let joined: Option<Option<chrono::DateTime<chrono::Utc>>> =
+        sqlx::query_scalar("SELECT joined_at FROM incident_responders WHERE incident_id = $1 AND user_id = $2")
+            .bind(incident.id)
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    match joined {
+        Some(Some(_)) => return Ok(false),
+        Some(None) => {
+            sqlx::query("UPDATE incident_responders SET joined_at = now() WHERE incident_id = $1 AND user_id = $2")
+                .bind(incident.id)
+                .bind(user_id)
+                .execute(&mut *conn)
+                .await?;
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO incident_responders (incident_id, user_id, added_by, via, joined_at) \
+                 VALUES ($1, $2, $2, 'self', now())",
+            )
+            .bind(incident.id)
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    let mut detail = json!({ "userId": user_id, "userName": user.display_name });
+    if let Some(source) = source {
+        detail["via"] = json!(source);
+    }
+    event(conn, incident.id, "responder_joined", false, Some(user_id), detail).await?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

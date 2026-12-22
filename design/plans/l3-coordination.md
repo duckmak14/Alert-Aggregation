@@ -1,6 +1,6 @@
 # Plan — L3 giai đoạn 2: Phối hợp
 
-Thiết kế: [`../L3.md`](../L3.md). Trạng thái: **plan, chờ duyệt** (22/12/2026). Mức **Lớn**: có migration, thêm đường nhận
+Thiết kế: [`../L3.md`](../L3.md). Trạng thái: **đã duyệt "dùng mặc định" 22/12/2026**. Mức **Lớn**: có migration, thêm đường nhận
 lệnh từ Telegram (nút + lệnh trong group), tạo Incident và gắn nhóm từ Telegram (đường ghi mới vào Alert Group).
 Xây trên giai đoạn 1 ([`l3-incident.md`](l3-incident.md), PR #34).
 
@@ -122,3 +122,14 @@ Không làm (để sau / giai đoạn 3): tự escalation khi responder không t
 8. Gợi ý gắn nhóm theo **cả `cluster` và `namespace`**, chỉ trên web, không tự gắn, không gửi Telegram? **Mặc định: có.**
 9. Thêm `GET /api/users/options` để người không phải Admin chọn được Chỉ huy / responder (chỉ trả `id`, `name`)?
    **Mặc định: có.**
+
+## Ghi chú khi code (22/12/2026)
+
+- `/update` reply vào một **reply** của bot (không phải tin gốc) không xác định được Incident (không lưu `message_id` của
+  reply); khi đó dùng quy tắc "Incident đang mở duy nhất của chat", nhiều Incident thì bot hướng dẫn reply vào tin gốc.
+- `incident_responders` có thêm `schedule_name` (giữ tên lịch lúc thêm, lịch bị xoá vẫn hiện được).
+- Incident đổi giữa mở / Resolved thì tin gốc của các nhóm gắn được sửa, để nút `🚨 Incident` ẩn / hiện đúng.
+- Bấm `✅ Khai báo Incident` kiểm lại dưới `groups::lock`: nhóm vừa được người khác gắn vào Incident mở → báo "Nhóm đã
+  thuộc INC-N", không tạo Incident thứ hai.
+- Tin riêng mời hỗ trợ bị bỏ (`skipped`) nếu lúc gửi Incident đã Resolved, người đó đã tham gia, hoặc đã bị gỡ.
+- Ô chọn Chỉ huy trên web dùng `/api/users/options` cho mọi người (bỏ giới hạn Admin của giai đoạn 1).
