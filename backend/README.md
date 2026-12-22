@@ -22,7 +22,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | Method | Đường dẫn | Ghi chú |
 |---|---|---|
 | GET | `/healthz` | probe |
-| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch, nhóm đang chạy escalation (`alert_api_escalations_active`), tin riêng chờ gửi / lỗi 24 giờ (`alert_api_direct_messages{status}`), silence đang hiệu lực và tuổi lần đồng bộ silence theo Integration (`alert_api_silences_active`, `alert_api_silence_sync_age_seconds`), Incident chưa Resolved theo SEV (`alert_api_incidents_open{severity}`). Rule: `deploy/k8s/monitoring.yaml` |
+| GET | `/metrics` | Prometheus text, không cần đăng nhập: snapshot pending / lỗi, nhóm đang mở, tuổi heartbeat, tin Telegram chờ / bị chặn, vòng lặp worker / dispatch, nhóm đang chạy escalation (`alert_api_escalations_active`), tin riêng chờ gửi / lỗi 24 giờ (`alert_api_direct_messages{status}`), silence đang hiệu lực và tuổi lần đồng bộ silence theo Integration (`alert_api_silences_active`, `alert_api_silence_sync_age_seconds`), Incident chưa Resolved theo SEV (`alert_api_incidents_open{severity}`), việc sau sự cố chưa xong (`alert_api_postmortem_actions_open{overdue}`). Rule: `deploy/k8s/monitoring.yaml` |
 | POST | `/api/auth/login` | `{ email, password, totpCode?, recoveryCode? }` → `{ accessToken, user }`. Đã bật TOTP mà thiếu mã → 401 `code: totp_required`; sai mã 5 lần / 15 phút → khoá 15 phút |
 | GET | `/api/auth/me` | Bearer JWT hoặc PAT; có `telegramLinked`, `mustChangePassword`, `totpEnabled`, `recoveryCodesLeft` |
 | POST | `/api/me/totp/setup`, `/api/me/totp/enable` | Bật xác thực 2 lớp (không dùng PAT): setup → `{ secret, otpauthUri, qrSvg, expiresAt }` (hết hạn 10 phút); enable `{ code }` → `{ recoveryCodes }` (10 mã, hiện một lần) |
@@ -64,13 +64,19 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | DELETE | `/api/oncall/overrides/{id}` | Admin, hoặc người trực thay / người tạo |
 | GET / POST | `/api/escalation-policies` | GET khi đăng nhập (kèm `steps`, `routes`); POST (Admin) `{ name, repeat (0–5), steps: [{ scheduleId? \| userId?, waitMinutes (1–1440) }] }`, 1–10 bước |
 | PATCH / DELETE | `/api/escalation-policies/{id}` | Admin; gửi `steps` là thay cả danh sách; DELETE trả 409 khi Route còn dùng. DELETE lịch trực cũng trả 409 khi bước nào dùng lịch đó |
-| GET / POST | `/api/incidents` | GET lọc `status` (`open` mặc định, `resolved`, `all`), `severity`, phân trang. POST `{ title?, severity?, summary?, commanderId?, destinationId?, alertGroupIds? }`: thiếu tiêu đề / SEV / Destination thì lấy theo nhóm đầu tiên (critical → `sev2`, còn lại `sev3`; Destination của Route), `destinationId: null` = không gửi Telegram; Chỉ huy mặc định là người khai báo |
-| GET / PATCH / DELETE | `/api/incidents/{id}` | GET kèm `groups`, `responders`, `suggestedGroups` (nhóm mở cùng `cluster` + `namespace`), `timeline`, `messages`. PATCH `{ title, severity, summary, status, commanderId, destinationId }`; Resolved chỉ mở lại về `investigating`. DELETE: Admin, gỡ các nhóm, tin Telegram đã gửi giữ nguyên |
+| GET / POST | `/api/incidents` | GET lọc `status` (`open` mặc định, `resolved`, `all`), `severity`, `postmortem=missing` (SEV1 / SEV2 đã Resolved chưa công bố postmortem), phân trang. POST `{ title?, severity?, summary?, commanderId?, destinationId?, alertGroupIds? }`: thiếu tiêu đề / SEV / Destination thì lấy theo nhóm đầu tiên (critical → `sev2`, còn lại `sev3`; Destination của Route), `destinationId: null` = không gửi Telegram; Chỉ huy mặc định là người khai báo |
+| GET / PATCH / DELETE | `/api/incidents/{id}` | Thêm `startedAt`, `postmortemStatus`. GET kèm `groups`, `responders`, `suggestedGroups` (nhóm mở cùng `cluster` + `namespace`), `timeline`, `messages`. PATCH `{ title, severity, summary, status, commanderId, destinationId }`; Resolved chỉ mở lại về `investigating`. DELETE: Admin, gỡ các nhóm, tin Telegram đã gửi giữ nguyên |
 | POST | `/api/incidents/{id}/updates` · `/notes` | `{ text, status? }` cập nhật (reply Telegram) / `{ text }` ghi chú (chỉ web) |
 | POST / DELETE | `/api/incidents/{id}/groups`, `/api/incidents/{id}/groups/{groupId}` | `{ alertGroupIds }` (tối đa 100; nhóm thuộc Incident khác thì chuyển) / gỡ nhóm |
 | POST / DELETE | `/api/incidents/{id}/responders`, `/api/incidents/{id}/responders/{userId}` | `{ userId }` hoặc `{ scheduleId }` (người đang trực lúc thêm; lịch trống → 400). Đã có → 409; Incident đã xử lý → 409. Người được thêm nhận tin riêng có nút Tham gia nếu đã liên kết Telegram |
 | POST | `/api/incidents/{id}/join` | người gọi tự tham gia (chưa là người hỗ trợ thì thêm luôn) |
 | GET | `/api/users/options` | mọi người đăng nhập: `[{ id, name }]` người dùng đang hoạt động |
+| GET / PUT | `/api/incidents/{id}/postmortem` | GET → postmortem + `actions` (404 nếu chưa có). PUT tạo / sửa `{ summary?, impact?, rootCause?, whatWentWell?, whatWentWrong?, startedAt? }` (mỗi ô ≤ 20 000 ký tự; `startedAt` không sau lúc khai báo) |
+| POST | `/api/incidents/{id}/postmortem/publish` · `/unpublish` | công bố cần Incident đã Resolved (409 nếu chưa); công bố gửi một reply vào luồng Telegram của Incident |
+| GET | `/api/incidents/{id}/postmortem.md` | `text/markdown`, tải `INC-N-postmortem.md` (gồm cập nhật, không gồm ghi chú nội bộ) |
+| POST | `/api/incidents/{id}/postmortem/actions` | `{ title, ownerId?, dueDate? }` (`YYYY-MM-DD`), cần đã có postmortem |
+| GET / PATCH / DELETE | `/api/postmortem-actions`, `/api/postmortem-actions/{id}` | GET `owner=me` (mặc định) \| `all`, `status=open` (mặc định) \| `overdue` \| `done` \| `all`. PATCH `{ title?, ownerId?, dueDate?, done? }`. DELETE: việc đã xong → 409 |
+| GET | `/api/incidents/stats?months=6` | 1–24 tháng, mới nhất trước, chia theo giờ Việt Nam: `total`, `sev1..sev4`, `resolved`, `mttaSeconds` / `mttrSeconds` `{ avg, p50 }`, `missingPostmortems` |
 
 ### Gọi API bằng Personal Access Token
 

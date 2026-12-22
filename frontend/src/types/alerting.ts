@@ -437,8 +437,11 @@ export type Incident = {
   declaredBy: string | null;
   declaredByName: string | null;
   declaredAt: string;
+  /** Sự cố bắt đầu: nhóm gắn sớm nhất, sửa được trong postmortem. MTTA = declaredAt − startedAt. */
+  startedAt: string;
   resolvedAt: string | null;
   updatedAt: string;
+  postmortemStatus: 'none' | PostmortemStatus;
   groupCount: number;
   openGroupCount: number;
   firingGroupCount: number;
@@ -480,6 +483,63 @@ export type IncidentDetails = Incident & {
   suggestedGroups: IncidentGroup[];
   timeline: TimelineEntry[];
   messages: IncidentMessage[];
+};
+
+// Sau sự cố (L3 giai đoạn 3)
+
+export type PostmortemStatus = 'draft' | 'published';
+
+/** Các ô văn bản của postmortem (Markdown thuần). */
+export type PostmortemSections = {
+  summary: string;
+  impact: string;
+  rootCause: string;
+  whatWentWell: string;
+  whatWentWrong: string;
+};
+
+export type PostmortemAction = {
+  id: string;
+  incidentId: string;
+  incidentNumber: number;
+  incidentTitle: string;
+  title: string;
+  ownerId: string | null;
+  ownerName: string | null;
+  /** `YYYY-MM-DD`. */
+  dueDate: string | null;
+  doneAt: string | null;
+  /** Chưa xong và hạn trước hôm nay (giờ Việt Nam). */
+  overdue: boolean;
+  createdAt: string;
+};
+
+export type Postmortem = PostmortemSections & {
+  incidentId: string;
+  status: PostmortemStatus;
+  createdByName: string | null;
+  createdAt: string;
+  updatedByName: string | null;
+  updatedAt: string;
+  publishedAt: string | null;
+  actions: PostmortemAction[];
+};
+
+export type DurationStats = { avg: number | null; p50: number | null };
+
+/** Thống kê một tháng (giờ Việt Nam, theo ngày khai báo). */
+export type IncidentMonthStats = {
+  /** `YYYY-MM`. */
+  month: string;
+  total: number;
+  sev1: number;
+  sev2: number;
+  sev3: number;
+  sev4: number;
+  resolved: number;
+  mttaSeconds: DurationStats;
+  mttrSeconds: DurationStats;
+  missingPostmortems: number;
 };
 
 /** Danh sách rút gọn người dùng đang hoạt động (mọi người đăng nhập xem được). */

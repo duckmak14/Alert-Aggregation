@@ -154,6 +154,15 @@ pub fn entry_line(e: &EntryView) -> String {
                 None => format!("🙋 Mời hỗ trợ: {who}"),
             }
         }
+        "postmortem_published" => {
+            let summary = text("summary");
+            let summary = if summary.trim().is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", clip(&summary, MAX_UPDATE))
+            };
+            format!("📝 <b>Đã công bố postmortem</b>{summary}\nXem đầy đủ trên web, mục Postmortem của Incident.")
+        }
         "group_attached" => format!(
             "🔗 Gắn nhóm <b>#{}</b> {}",
             e.detail.get("number").and_then(Value::as_i64).unwrap_or(0),
@@ -326,6 +335,14 @@ mod tests {
                 json!({ "number": 31, "title": "KubePodCrashLooping" })
             ),
             "🔗 Gắn nhóm <b>#31</b> KubePodCrashLooping"
+        );
+        assert_eq!(
+            line("postmortem_published", json!({ "summary": "Pool <cạn>" })),
+            "📝 <b>Đã công bố postmortem</b>\nPool &lt;cạn&gt;\nXem đầy đủ trên web, mục Postmortem của Incident."
+        );
+        assert_eq!(
+            line("postmortem_published", json!({ "summary": " " })),
+            "📝 <b>Đã công bố postmortem</b>\nXem đầy đủ trên web, mục Postmortem của Incident."
         );
     }
 

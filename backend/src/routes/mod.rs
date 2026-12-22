@@ -6,6 +6,7 @@ mod escalation;
 pub(crate) mod incidents;
 mod integrations;
 mod oncall;
+mod postmortems;
 mod routing;
 mod silences;
 mod snapshots;
@@ -99,7 +100,21 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
             "/incidents/{id}/responders/{user_id}",
             delete(incidents::remove_responder),
         )
-        .route("/incidents/{id}/join", post(incidents::join));
+        .route("/incidents/{id}/join", post(incidents::join))
+        .route("/incidents/stats", get(postmortems::stats))
+        .route(
+            "/incidents/{id}/postmortem",
+            get(postmortems::get).put(postmortems::put),
+        )
+        .route("/incidents/{id}/postmortem.md", get(postmortems::markdown))
+        .route("/incidents/{id}/postmortem/publish", post(postmortems::publish))
+        .route("/incidents/{id}/postmortem/unpublish", post(postmortems::unpublish))
+        .route("/incidents/{id}/postmortem/actions", post(postmortems::add_action))
+        .route("/postmortem-actions", get(postmortems::list_actions))
+        .route(
+            "/postmortem-actions/{id}",
+            patch(postmortems::update_action).delete(postmortems::remove_action),
+        );
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))

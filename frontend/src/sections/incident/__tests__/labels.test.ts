@@ -1,7 +1,13 @@
 import { it, expect, describe } from 'vitest';
 
 import { describeTimeline } from '../../alert/labels';
-import { suggestedSeverity, describeIncidentEvent } from '../labels';
+import {
+  durationText,
+  secondsBetween,
+  missingPostmortem,
+  suggestedSeverity,
+  describeIncidentEvent,
+} from '../labels';
 
 describe('describeIncidentEvent', () => {
   it('mô tả đổi trạng thái, mức, chỉ huy', () => {
@@ -55,5 +61,45 @@ describe('describeTimeline của nhóm', () => {
       'Chuyển từ INC-12 sang INC-13'
     );
     expect(describeTimeline('incident_detached', { incidentNumber: 12 })).toBe('Gỡ khỏi INC-12');
+  });
+});
+
+describe('sau sự cố', () => {
+  it('mô tả sự kiện postmortem và việc cần làm', () => {
+    expect(describeIncidentEvent('postmortem_updated', { fields: ['rootCause', 'impact'] })).toBe(
+      'Sửa postmortem: nguyên nhân, ảnh hưởng'
+    );
+    expect(describeIncidentEvent('postmortem_published', {})).toBe('Công bố postmortem');
+    expect(describeIncidentEvent('action_added', { title: 'Tăng pool', ownerName: 'Bình' })).toBe(
+      'Thêm việc cần làm: Tăng pool (Bình)'
+    );
+    expect(describeIncidentEvent('action_done', { title: 'Tăng pool' })).toBe(
+      'Xong việc: Tăng pool'
+    );
+  });
+
+  it('định dạng thời lượng như bản Markdown', () => {
+    expect(durationText(45)).toBe('45 giây');
+    expect(durationText(180)).toBe('3 phút');
+    expect(durationText(3900)).toBe('1 giờ 5 phút');
+    expect(durationText(2 * 86400 + 3 * 3600 + 60)).toBe('2 ngày 3 giờ');
+    expect(durationText(null)).toBe('—');
+    expect(secondsBetween('2026-12-01T00:00:00Z', '2026-12-01T00:10:00Z')).toBe(600);
+    expect(secondsBetween('2026-12-01T00:00:00Z', null)).toBeNull();
+  });
+
+  it('thiếu postmortem chỉ với SEV1 / SEV2 đã xử lý chưa công bố', () => {
+    expect(
+      missingPostmortem({ severity: 'sev1', status: 'resolved', postmortemStatus: 'draft' })
+    ).toBe(true);
+    expect(
+      missingPostmortem({ severity: 'sev2', status: 'resolved', postmortemStatus: 'published' })
+    ).toBe(false);
+    expect(
+      missingPostmortem({ severity: 'sev3', status: 'resolved', postmortemStatus: 'none' })
+    ).toBe(false);
+    expect(
+      missingPostmortem({ severity: 'sev1', status: 'monitoring', postmortemStatus: 'none' })
+    ).toBe(false);
   });
 });

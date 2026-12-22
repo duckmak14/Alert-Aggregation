@@ -1,6 +1,6 @@
 # Plan — L3 giai đoạn 3: Sau sự cố
 
-Thiết kế: [`../L3.md`](../L3.md). Trạng thái: **plan, chờ duyệt**. Mức **Lớn**: có migration (bảng mới + một cột NULL cho
+Thiết kế: [`../L3.md`](../L3.md). Trạng thái: **đã duyệt "dùng mặc định" 22/12/2026**. Mức **Lớn**: có migration (bảng mới + một cột NULL cho
 `incidents`). Không đổi quy tắc snapshot, định tuyến, gom nhóm hay vòng đời Alert Group.
 Xây trên giai đoạn 1 ([`l3-incident.md`](l3-incident.md), PR #34) và 2 ([`l3-coordination.md`](l3-coordination.md), PR #35).
 
@@ -113,3 +113,15 @@ Mọi người đăng nhập dùng được (như các lệnh Incident khác).
 8. Việc cần làm chỉ theo dõi trên web (tab "Việc của tôi", nhãn quá hạn), **không** nhắc qua Telegram ở giai đoạn này?
    **Mặc định: có**; nhắc qua tin riêng để sau.
 9. Xuất chỉ **Markdown**, gồm các cập nhật của Incident nhưng **không** gồm ghi chú nội bộ? **Mặc định: có.**
+
+## Ghi chú khi code (22/12/2026)
+
+- Backend không có cấu hình địa chỉ web công khai, nên reply Telegram khi công bố **không có link**: "📝 Đã công bố
+  postmortem" + tóm tắt (tối đa như một cập nhật) + "Xem đầy đủ trên web, mục Postmortem của Incident".
+- Thêm sự kiện quiet `action_reopened` (bỏ đánh dấu xong) ngoài các sự kiện trong plan.
+- `postmortem_updated` không ghi khi sự kiện gần nhất của Incident là `postmortem_created` / `_updated` của cùng người
+  trong 10 phút; Audit log vẫn ghi mọi lần sửa có thay đổi.
+- Việc cần làm sửa được người phụ trách / hạn khi chưa xong; Audit log `postmortem.action_update` ghi các trường đổi.
+- Chia tháng theo múi giờ kiểm bằng e2e (Incident lúc 16:30 / 17:30 UTC ngày 30/11) thay cho `cargo test`, vì phép chia
+  nằm trong SQL; `cargo test` kiểm giờ Việt Nam trong bản Markdown.
+- Nút "Công bố" trên web tắt khi còn sửa chưa lưu hoặc Incident chưa Resolved.

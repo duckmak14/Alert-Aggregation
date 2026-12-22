@@ -172,6 +172,15 @@ pub async fn attach_group(
     .bind(incident.id)
     .execute(&mut *conn)
     .await?;
+    // Sự cố bắt đầu từ nhóm gắn sớm nhất (MTTA / MTTR, L3 giai đoạn 3).
+    sqlx::query(
+        "UPDATE incidents SET started_at = LEAST(COALESCE(started_at, declared_at), \
+           (SELECT created_at FROM alert_groups WHERE id = $2)) WHERE id = $1",
+    )
+    .bind(incident.id)
+    .bind(group_id)
+    .execute(&mut *conn)
+    .await?;
     let detail = json!({ "groupId": group_id, "number": g.number, "title": g.title });
     event(conn, incident.id, "group_attached", true, Some(actor), detail).await?;
     let detail =

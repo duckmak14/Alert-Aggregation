@@ -1,6 +1,6 @@
 //! Incident (L3): GET/POST /api/incidents, GET/PATCH/DELETE /api/incidents/{id},
 //! POST /api/incidents/{id}/{updates|notes|groups|responders|join}, DELETE /api/incidents/{id}/groups/{groupId},
-//! DELETE /api/incidents/{id}/responders/{userId}.
+//! DELETE /api/incidents/{id}/responders/{userId}. Postmortem, việc cần làm, thống kê: `routes::postmortems`.
 //! Mọi người đăng nhập thao tác được; chỉ Admin xoá. Lõi gắn / gỡ nhóm ở `crate::incidents`.
 use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
@@ -22,21 +22,25 @@ use uuid::Uuid;
 #[derive(Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentDto {
-    id: Uuid,
-    number: i64,
-    title: String,
-    severity: String,
-    status: String,
-    summary: String,
+    pub(crate) id: Uuid,
+    pub(crate) number: i64,
+    pub(crate) title: String,
+    pub(crate) severity: String,
+    pub(crate) status: String,
+    pub(crate) summary: String,
     commander_id: Option<Uuid>,
-    commander_name: Option<String>,
+    pub(crate) commander_name: Option<String>,
     destination_id: Option<Uuid>,
     destination_name: Option<String>,
     declared_by: Option<Uuid>,
     declared_by_name: Option<String>,
-    declared_at: DateTime<Utc>,
-    resolved_at: Option<DateTime<Utc>>,
+    pub(crate) declared_at: DateTime<Utc>,
+    /// Sự cố bắt đầu (nhóm gắn sớm nhất, sửa được trong postmortem).
+    pub(crate) started_at: DateTime<Utc>,
+    pub(crate) resolved_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
+    /// `none` | `draft` | `published`.
+    postmortem_status: String,
     group_count: i64,
     /// Nhóm gắn vào còn chưa Resolved.
     open_group_count: i64,
@@ -45,7 +49,9 @@ pub struct IncidentDto {
 
 const SELECT_INCIDENT: &str = "SELECT i.id, i.number, i.title, i.severity, i.status, i.summary, \
      i.commander_id, cu.display_name AS commander_name, i.destination_id, d.name AS destination_name, \
-     i.declared_by, du.display_name AS declared_by_name, i.declared_at, i.resolved_at, i.updated_at, \
+     i.declared_by, du.display_name AS declared_by_name, i.declared_at, COALESCE(i.started_at, i.declared_at) AS started_at, \
+     i.resolved_at, i.updated_at, \
+     COALESCE((SELECT p.status FROM postmortems p WHERE p.incident_id = i.id), 'none') AS postmortem_status, \
      (SELECT COUNT(*) FROM alert_groups g WHERE g.incident_id = i.id) AS group_count, \
      (SELECT COUNT(*) FROM alert_groups g WHERE g.incident_id = i.id AND g.status <> 'resolved') AS open_group_count, \
      (SELECT COUNT(*) FROM alert_groups g WHERE g.incident_id = i.id AND g.status = 'firing') AS firing_group_count \
@@ -128,6 +134,8 @@ pub struct ListQuery {
     /// `open` (mặc định), `resolved`, `all`.
     status: Option<String>,
     severity: Option<String>,
+    /// `missing`: SEV1 / SEV2 đã Resolved chưa có postmortem công bố.
+    postmortem: Option<String>,
     page: Option<i64>,
     page_size: Option<i64>,
 }
@@ -160,6 +168,13 @@ pub async fn list(
         if let Some(severity) = q.severity.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             qb.push(" AND i.severity = ").push_bind(core::severity(severity)?);
         }
+        match q.postmortem.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            None => {}
+            Some("missing") => {
+                qb.push(format!(" AND {MISSING_POSTMORTEM}"));
+            }
+            Some(other) => return Err(core::bad(format!("postmortem không hợp lệ: {other}"))),
+        }
         Ok(())
     };
 
@@ -177,6 +192,10 @@ pub async fn list(
     Ok(Json(Page { items, total }))
 }
 
+/// Incident `i` bắt buộc có postmortem mà chưa công bố: SEV1 / SEV2 đã Resolved.
+pub(crate) const MISSING_POSTMORTEM: &str = "(i.status = 'resolved' AND i.severity IN ('sev1', 'sev2') \
+     AND NOT EXISTS (SELECT 1 FROM postmortems p WHERE p.incident_id = i.id AND p.status = 'published'))";
+
 /// Số nhóm gợi ý gắn tối đa.
 const MAX_SUGGESTED: i64 = 10;
 
@@ -191,7 +210,7 @@ pub(crate) const GROUP_KEYS: &str = "SELECT g.id, \
          AS namespace \
      FROM alert_groups g";
 
-async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<IncidentDto> {
+pub(crate) async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<IncidentDto> {
     sqlx::query_as(AssertSqlSafe(format!("{SELECT_INCIDENT} WHERE i.id = $1")))
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -449,8 +468,8 @@ pub(crate) async fn declare(
         .fetch_one(&mut *tx)
         .await?;
     sqlx::query(
-        "INSERT INTO incidents (id, number, title, severity, status, summary, commander_id, destination_id, declared_by) \
-         VALUES ($1, $2, $3, $4, 'investigating', $5, $6, $7, $8)",
+        "INSERT INTO incidents (id, number, title, severity, status, summary, commander_id, destination_id, declared_by, \
+           started_at) VALUES ($1, $2, $3, $4, 'investigating', $5, $6, $7, $8, now())",
     )
     .bind(id)
     .bind(number)
