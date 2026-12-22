@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::postgres::PgListener;
 use sqlx::types::Json as DbJson;
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -88,6 +88,8 @@ struct GroupRow {
     resolver_name: Option<String>,
     oncall_name: Option<String>,
     incident_number: Option<i64>,
+    /// Nhóm chưa thuộc Incident đang mở: hiện nút `🚨 Incident`.
+    can_declare: bool,
 }
 
 #[derive(FromRow)]
@@ -188,7 +190,9 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
                  WHERE t.alert_group_id = g.id AND t.kind = 'resolved' ORDER BY t.id DESC LIMIT 1) AS resolver_name, \
                 (SELECT ou.display_name FROM oncall_schedules s JOIN users ou ON ou.id = s.current_user_id \
                  WHERE s.id = r.oncall_schedule_id) AS oncall_name, \
-                (SELECT i.number FROM incidents i WHERE i.id = g.incident_id) AS incident_number \
+                (SELECT i.number FROM incidents i WHERE i.id = g.incident_id) AS incident_number, \
+                NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = g.incident_id AND i.status <> 'resolved') \
+                  AS can_declare \
          FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id \
          WHERE g.id = $1",
     )
@@ -251,10 +255,11 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         .collect();
 
     let status = view.status.clone();
+    let can_declare = group.can_declare;
     let text = render::render_root(&view, &alerts);
     // Bàn phím là một phần nội dung: tắt / bật `Actions` hay đổi trạng thái đều làm tin gốc được sửa.
     let keyboard = if d.actions {
-        actions::keyboard(&status, row.id, false)
+        actions::keyboard(&status, row.id, actions::Menu::None, can_declare)
     } else {
         None
     };
@@ -490,7 +495,8 @@ const MAX_DIRECT_ATTEMPTS: i32 = 5;
 #[derive(FromRow)]
 struct ClaimedDirect {
     id: i64,
-    alert_group_id: Uuid,
+    alert_group_id: Option<Uuid>,
+    incident_id: Option<Uuid>,
     telegram_user_id: i64,
     timeline_entry_id: Option<i64>,
     attempts: i32,
@@ -515,7 +521,7 @@ async fn process_direct(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
                      WHERE status = 'pending' AND next_attempt_at <= now() \
                        AND (claimed_until IS NULL OR claimed_until < now()) \
                      ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
-         RETURNING id, alert_group_id, telegram_user_id, timeline_entry_id, attempts",
+         RETURNING id, alert_group_id, incident_id, telegram_user_id, timeline_entry_id, attempts",
     )
     .bind(LEASE_SECONDS as f64)
     .fetch_optional(&d.pool)
@@ -523,55 +529,33 @@ async fn process_direct(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
     let Some(row) = claimed else {
         return Ok(None);
     };
-    let finish = |status: &'static str, error: Option<String>| {
+    let finish = |status: &'static str, error: Option<String>, message_id: Option<i64>| {
         sqlx::query(
-            "UPDATE direct_messages SET status = $2, last_error = $3, claimed_until = NULL, \
+            "UPDATE direct_messages SET status = $2, last_error = $3, claimed_until = NULL, message_id = $4, \
                sent_at = CASE WHEN $2 = 'sent' THEN now() END WHERE id = $1",
         )
         .bind(row.id)
         .bind(status)
         .bind(error)
+        .bind(message_id)
     };
 
-    let group: Option<DirectGroupRow> = sqlx::query_as(
-        "SELECT g.number, g.title, g.status, g.severity, g.firing_count, r.name AS route_name, \
-           d.name AS destination_name \
-         FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id \
-         LEFT JOIN destinations d ON d.id = r.destination_id AND d.enabled \
-         WHERE g.id = $1",
-    )
-    .bind(row.alert_group_id)
-    .fetch_optional(&d.pool)
-    .await?;
-    let Some(group) = group.filter(|g| g.status == "firing") else {
-        finish("skipped", None).execute(&d.pool).await?;
+    let prepared = match (row.alert_group_id, row.incident_id) {
+        (Some(group_id), _) => direct_for_group(d, group_id, row.timeline_entry_id).await?,
+        (None, Some(incident_id)) => direct_for_incident(d, incident_id, row.timeline_entry_id, row.id).await?,
+        (None, None) => None,
+    };
+    let Some((text, keyboard)) = prepared else {
+        finish("skipped", None, None).execute(&d.pool).await?;
         return Ok(Some(Duration::ZERO));
     };
-    let detail: Value = match row.timeline_entry_id {
-        Some(id) => sqlx::query_scalar::<_, DbJson<Value>>("SELECT detail FROM timeline_entries WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&d.pool)
-            .await?
-            .map(|j| j.0)
-            .unwrap_or_default(),
-        None => Value::Null,
-    };
-    let view = render::DirectView {
-        number: group.number,
-        title: group.title,
-        severity: group.severity,
-        firing_count: group.firing_count,
-        route_name: group.route_name,
-        destination_name: group.destination_name,
-    };
-    let text = render::render_direct(&view, &detail);
     match d
         .telegram
-        .send_message(row.telegram_user_id, None, &text, None, None)
+        .send_message(row.telegram_user_id, None, &text, None, keyboard.as_ref())
         .await
     {
-        Ok(_) => {
-            finish("sent", None).execute(&d.pool).await?;
+        Ok(message_id) => {
+            finish("sent", None, Some(message_id)).execute(&d.pool).await?;
             Ok(Some(PACE))
         }
         Err(error) => {
@@ -585,7 +569,7 @@ async fn process_direct(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
                 _ => (attempts >= MAX_DIRECT_ATTEMPTS, backoff_seconds(attempts), PACE),
             };
             if give_up {
-                finish("failed", Some(message)).execute(&d.pool).await?;
+                finish("failed", Some(message), None).execute(&d.pool).await?;
             } else {
                 sqlx::query(
                     "UPDATE direct_messages SET attempts = $2, last_error = $3, claimed_until = NULL, \
@@ -601,6 +585,98 @@ async fn process_direct(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
             Ok(Some(pause))
         }
     }
+}
+
+async fn entry_detail(d: &Dispatcher, table: &str, id: Option<i64>) -> anyhow::Result<Value> {
+    Ok(match id {
+        Some(id) => {
+            sqlx::query_scalar::<_, DbJson<Value>>(AssertSqlSafe(format!("SELECT detail FROM {table} WHERE id = $1")))
+                .bind(id)
+                .fetch_optional(&d.pool)
+                .await?
+                .map(|j| j.0)
+                .unwrap_or_default()
+        }
+        None => Value::Null,
+    })
+}
+
+/// Tin riêng escalation: nhóm đã rời Firing → `None` (bỏ).
+async fn direct_for_group(
+    d: &Dispatcher,
+    group_id: Uuid,
+    entry_id: Option<i64>,
+) -> anyhow::Result<Option<(String, Option<Value>)>> {
+    let group: Option<DirectGroupRow> = sqlx::query_as(
+        "SELECT g.number, g.title, g.status, g.severity, g.firing_count, r.name AS route_name, \
+           d.name AS destination_name \
+         FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id \
+         LEFT JOIN destinations d ON d.id = r.destination_id AND d.enabled \
+         WHERE g.id = $1",
+    )
+    .bind(group_id)
+    .fetch_optional(&d.pool)
+    .await?;
+    let Some(group) = group.filter(|g| g.status == "firing") else {
+        return Ok(None);
+    };
+    let detail = entry_detail(d, "timeline_entries", entry_id).await?;
+    let view = render::DirectView {
+        number: group.number,
+        title: group.title,
+        severity: group.severity,
+        firing_count: group.firing_count,
+        route_name: group.route_name,
+        destination_name: group.destination_name,
+    };
+    Ok(Some((render::render_direct(&view, &detail), None)))
+}
+
+#[derive(FromRow)]
+struct DirectIncidentRow {
+    number: i64,
+    title: String,
+    severity: String,
+    status: String,
+    commander_name: Option<String>,
+    destination_name: Option<String>,
+}
+
+/// Tin riêng báo người hỗ trợ Incident, kèm nút Tham gia. Incident đã xử lý / người đó đã tham gia → `None` (bỏ).
+async fn direct_for_incident(
+    d: &Dispatcher,
+    incident_id: Uuid,
+    entry_id: Option<i64>,
+    direct_message_id: i64,
+) -> anyhow::Result<Option<(String, Option<Value>)>> {
+    let row: Option<DirectIncidentRow> = sqlx::query_as(
+        "SELECT i.number, i.title, i.severity, i.status, u.display_name AS commander_name, \
+           dd.name AS destination_name \
+         FROM incidents i LEFT JOIN users u ON u.id = i.commander_id \
+         LEFT JOIN destinations dd ON dd.id = i.destination_id AND dd.enabled \
+         WHERE i.id = $1 AND i.status <> 'resolved' \
+           AND NOT EXISTS (SELECT 1 FROM direct_messages m JOIN incident_responders r \
+                           ON r.incident_id = m.incident_id AND r.user_id = m.user_id \
+                           WHERE m.id = $2 AND r.joined_at IS NOT NULL)",
+    )
+    .bind(incident_id)
+    .bind(direct_message_id)
+    .fetch_optional(&d.pool)
+    .await?;
+    let Some(i) = row else {
+        return Ok(None);
+    };
+    let detail = entry_detail(d, "incident_events", entry_id).await?;
+    let view = incident::ResponderDirectView {
+        number: i.number,
+        title: i.title,
+        severity: i.severity,
+        status: i.status,
+        commander_name: i.commander_name,
+        destination_name: i.destination_name,
+    };
+    let text = incident::render_responder_direct(&view, &detail);
+    Ok(Some((text, Some(actions::join_keyboard(direct_message_id)))))
 }
 
 #[derive(FromRow)]
@@ -702,6 +778,13 @@ async fn deliver_incident(d: &Dispatcher, row: &ClaimedIncident) -> Result<bool,
             .bind(row.incident_id)
             .fetch_all(&d.pool)
             .await?;
+    let responders: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT u.display_name, r.joined_at IS NOT NULL FROM incident_responders r JOIN users u ON u.id = r.user_id \
+         WHERE r.incident_id = $1 ORDER BY r.added_at, u.display_name",
+    )
+    .bind(row.incident_id)
+    .fetch_all(&d.pool)
+    .await?;
     let entries: Vec<EntryRow> = sqlx::query_as(
         "SELECT id, kind, detail FROM incident_events WHERE incident_id = $1 AND loud AND id > $2 ORDER BY id",
     )
@@ -719,6 +802,7 @@ async fn deliver_incident(d: &Dispatcher, row: &ClaimedIncident) -> Result<bool,
         commander_name: i.commander_name,
         declared_at: i.declared_at,
         resolved_at: i.resolved_at,
+        responders,
     };
     let groups: Vec<IncidentGroupView> = groups
         .into_iter()

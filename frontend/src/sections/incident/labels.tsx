@@ -55,6 +55,11 @@ const sev = (value: unknown) => String(value ?? '?').toUpperCase();
 
 /** Mô tả một dòng timeline của Incident. */
 export function describeIncidentEvent(kind: string, detail: Record<string, unknown>): string {
+  const text = describe(kind, detail);
+  return detail.via === 'telegram' ? `${text} (qua Telegram)` : text;
+}
+
+function describe(kind: string, detail: Record<string, unknown>): string {
   switch (kind) {
     case 'declared':
       return `Khai báo Incident, mức ${sev(detail.severity)}`;
@@ -80,6 +85,14 @@ export function describeIncidentEvent(kind: string, detail: Record<string, unkno
       return detail.movedTo
         ? `Nhóm #${detail.number} chuyển sang INC-${detail.movedTo}`
         : `Gỡ nhóm #${detail.number}`;
+    case 'responder_added':
+      return detail.scheduleName
+        ? `Mời hỗ trợ: ${detail.userName} (đang trực lịch ${detail.scheduleName})`
+        : `Mời hỗ trợ: ${detail.userName}`;
+    case 'responder_removed':
+      return `Gỡ người hỗ trợ: ${detail.userName}`;
+    case 'responder_joined':
+      return `${detail.userName} tham gia hỗ trợ`;
     default:
       return kind;
   }

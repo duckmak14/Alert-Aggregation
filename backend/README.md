@@ -65,9 +65,12 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | GET / POST | `/api/escalation-policies` | GET khi đăng nhập (kèm `steps`, `routes`); POST (Admin) `{ name, repeat (0–5), steps: [{ scheduleId? \| userId?, waitMinutes (1–1440) }] }`, 1–10 bước |
 | PATCH / DELETE | `/api/escalation-policies/{id}` | Admin; gửi `steps` là thay cả danh sách; DELETE trả 409 khi Route còn dùng. DELETE lịch trực cũng trả 409 khi bước nào dùng lịch đó |
 | GET / POST | `/api/incidents` | GET lọc `status` (`open` mặc định, `resolved`, `all`), `severity`, phân trang. POST `{ title?, severity?, summary?, commanderId?, destinationId?, alertGroupIds? }`: thiếu tiêu đề / SEV / Destination thì lấy theo nhóm đầu tiên (critical → `sev2`, còn lại `sev3`; Destination của Route), `destinationId: null` = không gửi Telegram; Chỉ huy mặc định là người khai báo |
-| GET / PATCH / DELETE | `/api/incidents/{id}` | GET kèm `groups`, `timeline`, `messages`. PATCH `{ title, severity, summary, status, commanderId, destinationId }`; Resolved chỉ mở lại về `investigating`. DELETE: Admin, gỡ các nhóm, tin Telegram đã gửi giữ nguyên |
+| GET / PATCH / DELETE | `/api/incidents/{id}` | GET kèm `groups`, `responders`, `suggestedGroups` (nhóm mở cùng `cluster` + `namespace`), `timeline`, `messages`. PATCH `{ title, severity, summary, status, commanderId, destinationId }`; Resolved chỉ mở lại về `investigating`. DELETE: Admin, gỡ các nhóm, tin Telegram đã gửi giữ nguyên |
 | POST | `/api/incidents/{id}/updates` · `/notes` | `{ text, status? }` cập nhật (reply Telegram) / `{ text }` ghi chú (chỉ web) |
 | POST / DELETE | `/api/incidents/{id}/groups`, `/api/incidents/{id}/groups/{groupId}` | `{ alertGroupIds }` (tối đa 100; nhóm thuộc Incident khác thì chuyển) / gỡ nhóm |
+| POST / DELETE | `/api/incidents/{id}/responders`, `/api/incidents/{id}/responders/{userId}` | `{ userId }` hoặc `{ scheduleId }` (người đang trực lúc thêm; lịch trống → 400). Đã có → 409; Incident đã xử lý → 409. Người được thêm nhận tin riêng có nút Tham gia nếu đã liên kết Telegram |
+| POST | `/api/incidents/{id}/join` | người gọi tự tham gia (chưa là người hỗ trợ thì thêm luôn) |
+| GET | `/api/users/options` | mọi người đăng nhập: `[{ id, name }]` người dùng đang hoạt động |
 
 ### Gọi API bằng Personal Access Token
 
@@ -96,6 +99,10 @@ Proxy ra ngoài: đặt `HTTPS_PROXY` / `NO_PROXY`. Tạo bot bằng BotFather, 
 
 Nút thao tác: bật `Telegram__Actions=true`; bot không được đặt webhook (`getUpdates` báo 409 nếu có). Mỗi người dùng vào
 menu tài khoản → **Liên kết Telegram**, nhắn riêng `/link <mã>` cho bot; chỉ người đã liên kết mới bấm được nút.
+
+Incident (L3): nút `🚨 Incident` dưới tin gốc nhóm (có bước xác nhận), nút `🙋 Tham gia` trên tin riêng mời hỗ trợ, lệnh
+`/update [investigating|identified|monitoring|resolved] nội dung` trong group (reply vào tin gốc Incident; không reply thì
+dùng Incident đang mở duy nhất của chat). Bot ở privacy mode vẫn nhận lệnh và reply vào tin của bot.
 
 ## Silence sync (L2 giai đoạn 3)
 

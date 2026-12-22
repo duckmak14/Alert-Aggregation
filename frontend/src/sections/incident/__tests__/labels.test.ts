@@ -27,6 +27,19 @@ describe('describeIncidentEvent', () => {
     ).toBe('Gắn nhóm #31 KubePodCrashLooping');
   });
 
+  it('mô tả người hỗ trợ và thao tác qua Telegram', () => {
+    expect(
+      describeIncidentEvent('responder_added', { userName: 'Bình', scheduleName: 'Ops' })
+    ).toBe('Mời hỗ trợ: Bình (đang trực lịch Ops)');
+    expect(describeIncidentEvent('responder_added', { userName: 'Bình' })).toBe('Mời hỗ trợ: Bình');
+    expect(describeIncidentEvent('responder_joined', { userName: 'Bình', via: 'telegram' })).toBe(
+      'Bình tham gia hỗ trợ (qua Telegram)'
+    );
+    expect(describeIncidentEvent('update', { text: 'xong', via: 'telegram' })).toBe(
+      'xong (qua Telegram)'
+    );
+  });
+
   it('gợi ý SEV khớp backend', () => {
     expect(suggestedSeverity('critical')).toBe('sev2');
     expect(suggestedSeverity('warning')).toBe('sev3');

@@ -3,7 +3,7 @@ mod audit_log;
 mod auth;
 pub mod destinations;
 mod escalation;
-mod incidents;
+pub(crate) mod incidents;
 mod integrations;
 mod oncall;
 mod routing;
@@ -36,6 +36,7 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/me/tokens", get(tokens::list).post(tokens::create))
         .route("/me/tokens/{id}", delete(tokens::revoke))
         .route("/users", get(users::list).post(users::create))
+        .route("/users/options", get(users::options))
         .route("/users/{id}", patch(users::update))
         .route("/users/{id}/reset-password", post(users::reset_password))
         .route("/users/{id}/reset-totp", post(users::reset_totp))
@@ -92,7 +93,13 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/incidents/{id}/updates", post(incidents::post_update))
         .route("/incidents/{id}/notes", post(incidents::note))
         .route("/incidents/{id}/groups", post(incidents::attach))
-        .route("/incidents/{id}/groups/{group_id}", delete(incidents::detach));
+        .route("/incidents/{id}/groups/{group_id}", delete(incidents::detach))
+        .route("/incidents/{id}/responders", post(incidents::add_responder))
+        .route(
+            "/incidents/{id}/responders/{user_id}",
+            delete(incidents::remove_responder),
+        )
+        .route("/incidents/{id}/join", post(incidents::join));
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))

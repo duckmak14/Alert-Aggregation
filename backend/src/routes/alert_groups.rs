@@ -297,6 +297,16 @@ pub struct GroupDetails {
     escalation: Option<EscalationDto>,
     /// Silence còn hiệu lực do app tạo cho nhóm (L2 Silence sync).
     silences: Vec<super::silences::SilenceDto>,
+    /// Incident đang mở có nhóm cùng `cluster` + `namespace` (L3), khi nhóm đang mở và chưa thuộc Incident mở.
+    suggested_incident: Option<SuggestedIncidentDto>,
+}
+
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedIncidentDto {
+    id: Uuid,
+    number: i64,
+    title: String,
 }
 
 /// `step`, `round` đếm từ 1. `nextAt` NULL = đã báo hết các bước. `step` > `steps` = đang chờ ghi "đã báo hết".
@@ -409,6 +419,21 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
 
     let silences = super::silences::of_group(&state.pool, id).await?;
 
+    let suggested_incident: Option<SuggestedIncidentDto> = sqlx::query_as(AssertSqlSafe(format!(
+        "WITH keys AS ({keys} WHERE g.id = $1 OR g.incident_id IS NOT NULL) \
+         SELECT i.id, i.number, i.title FROM alert_groups g JOIN keys k ON k.id = g.id \
+         JOIN alert_groups ig ON ig.id <> g.id JOIN keys ik ON ik.id = ig.id \
+           AND ik.cluster = k.cluster AND ik.namespace = k.namespace \
+         JOIN incidents i ON i.id = ig.incident_id AND i.status <> 'resolved' \
+         WHERE g.id = $1 AND g.status <> 'resolved' \
+           AND NOT EXISTS (SELECT 1 FROM incidents oi WHERE oi.id = g.incident_id AND oi.status <> 'resolved') \
+         ORDER BY i.declared_at DESC LIMIT 1",
+        keys = super::incidents::GROUP_KEYS
+    )))
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+
     Ok(GroupDetails {
         group,
         alerts,
@@ -418,6 +443,7 @@ async fn load_details(state: &AppState, id: Uuid) -> AppResult<GroupDetails> {
         oncall,
         escalation,
         silences,
+        suggested_incident,
     })
 }
 

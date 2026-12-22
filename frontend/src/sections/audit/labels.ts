@@ -45,6 +45,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'incident.attach': 'Gắn nhóm vào Incident',
   'incident.detach': 'Gỡ nhóm khỏi Incident',
   'incident.delete': 'Xoá Incident',
+  'incident.responder_add': 'Thêm người hỗ trợ Incident',
+  'incident.responder_remove': 'Gỡ người hỗ trợ Incident',
 };
 
 /** Nguồn khác `web`: ghi chú dưới tên người làm. */

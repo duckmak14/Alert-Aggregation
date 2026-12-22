@@ -27,15 +27,18 @@ import { fToNow, fDateTime } from 'src/utils/format-time';
 
 import { useAuthContext } from 'src/auth/hooks';
 import {
-  useUsers,
   useIncident,
+  joinIncident,
   errorMessage,
   deleteIncident,
   updateIncident,
+  useUserOptions,
   addIncidentNote,
   useDestinations,
   postIncidentUpdate,
   detachIncidentGroup,
+  attachIncidentGroups,
+  removeIncidentResponder,
 } from 'src/api/alerting';
 
 import Label from 'src/components/label';
@@ -53,9 +56,10 @@ import type {
   IncidentDetails,
   IncidentMessage,
   IncidentSeverity,
+  IncidentResponder,
 } from 'src/types/alerting';
 
-import { AttachGroupsDialog } from '../incident-dialogs';
+import { AddResponderDialog, AttachGroupsDialog } from '../incident-dialogs';
 import {
   INCIDENT_STATUSES,
   INCIDENT_SEVERITIES,
@@ -76,6 +80,12 @@ const MESSAGE_STATE: Record<
   failed: { text: 'lỗi, đang thử lại', color: 'warning' },
   blocked: { text: 'bị chặn — Admin cần sửa Destination', color: 'error' },
 };
+
+function responderSource(r: IncidentResponder) {
+  if (r.via === 'self') return 'tự tham gia';
+  if (r.via === 'schedule') return `đang trực lịch ${r.scheduleName ?? '?'}`;
+  return r.addedByName ? `do ${r.addedByName} thêm` : 'được thêm';
+}
 
 /** "40 phút", "1 giờ 20 phút", "2 ngày 3 giờ" (khớp tin Telegram). */
 function duration(from: string, to: string) {
@@ -103,6 +113,7 @@ export function IncidentDetailsView({ id }: { id: string }) {
   const [updateOpen, setUpdateOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [responderOpen, setResponderOpen] = useState(false);
   const [confirmResolve, setConfirmResolve] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -134,6 +145,7 @@ export function IncidentDetailsView({ id }: { id: string }) {
   }
 
   const resolved = incident.status === 'resolved';
+  const me = incident.responders.find((r) => r.userId === user?.id);
   const setStatus = (status: IncidentStatus) => run(status, () => updateIncident(id, { status }));
   const statusButton = (status: IncidentStatus, label: string, iconName: string) => (
     <Button
@@ -255,6 +267,19 @@ export function IncidentDetailsView({ id }: { id: string }) {
                 Nhận chỉ huy
               </Button>
             )}
+            {!resolved && !me?.joinedAt && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                loading={busy === 'join'}
+                disabled={!!busy && busy !== 'join'}
+                startIcon={<Iconify icon="solar:hand-shake-bold" />}
+                onClick={() => run('join', () => joinIncident(id))}
+              >
+                Tham gia
+              </Button>
+            )}
             <Button
               size="small"
               variant="outlined"
@@ -341,9 +366,115 @@ export function IncidentDetailsView({ id }: { id: string }) {
               ))}
             </Stack>
           </Card>
+
+          {incident.suggestedGroups.length > 0 && (
+            <Card sx={{ mt: 3 }}>
+              <CardHeader
+                title="Nhóm có thể liên quan"
+                subheader="Nhóm đang mở cùng cluster và namespace với nhóm của Incident"
+                sx={{ mb: 1 }}
+              />
+              <Stack divider={<Divider />}>
+                {incident.suggestedGroups.map((g) => (
+                  <Stack
+                    key={g.id}
+                    direction="row"
+                    spacing={1.5}
+                    sx={{ px: 2.5, py: 1.5, alignItems: 'center' }}
+                  >
+                    <StatusLabel status={g.status} />
+                    <Stack sx={{ minWidth: 0, flexGrow: 1 }}>
+                      <Link
+                        component={RouterLink}
+                        href={paths.dashboard.alerts.details(g.id)}
+                        variant="subtitle2"
+                        noWrap
+                      >
+                        #{g.number} {g.title}
+                      </Link>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }} noWrap>
+                        {g.firingCount} alert firing · {g.routeName ?? '—'} · alert cuối{' '}
+                        {fToNow(g.lastAlertAt)}
+                      </Typography>
+                    </Stack>
+                    <Button
+                      size="small"
+                      loading={busy === `suggest-${g.id}`}
+                      disabled={!!busy && busy !== `suggest-${g.id}`}
+                      onClick={() => run(`suggest-${g.id}`, () => attachIncidentGroups(id, [g.id]))}
+                    >
+                      Gắn
+                    </Button>
+                  </Stack>
+                ))}
+              </Stack>
+            </Card>
+          )}
         </Grid>
 
         <Grid size={{ xs: 12, md: 5 }}>
+          <Card sx={{ mb: 3 }}>
+            <CardHeader
+              title={`Người hỗ trợ (${incident.responders.length})`}
+              action={
+                !resolved && (
+                  <Button
+                    size="small"
+                    startIcon={<Iconify icon="mingcute:add-line" />}
+                    onClick={() => setResponderOpen(true)}
+                  >
+                    Thêm
+                  </Button>
+                )
+              }
+              sx={{ mb: 1 }}
+            />
+            {incident.responders.length === 0 && (
+              <Typography variant="body2" sx={{ color: 'text.secondary', px: 2.5, pb: 2.5 }}>
+                Chưa có người hỗ trợ.
+              </Typography>
+            )}
+            <Stack divider={<Divider />}>
+              {incident.responders.map((r) => (
+                <Stack
+                  key={r.userId}
+                  direction="row"
+                  spacing={1.5}
+                  sx={{ px: 2.5, py: 1.5, alignItems: 'center' }}
+                >
+                  <Stack sx={{ minWidth: 0, flexGrow: 1 }}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                      <Typography variant="subtitle2" noWrap>
+                        {r.userName}
+                      </Typography>
+                      <Label
+                        color={r.joinedAt ? 'success' : 'warning'}
+                        sx={{ textTransform: 'none' }}
+                      >
+                        {r.joinedAt ? 'Đã tham gia' : 'Chưa tham gia'}
+                      </Label>
+                    </Stack>
+                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                      {responderSource(r)} · {fToNow(r.addedAt)}
+                      {!r.telegramLinked && ' · chưa liên kết Telegram'}
+                    </Typography>
+                  </Stack>
+                  <Button
+                    size="small"
+                    color="inherit"
+                    loading={busy === `responder-${r.userId}`}
+                    disabled={!!busy && busy !== `responder-${r.userId}`}
+                    onClick={() =>
+                      run(`responder-${r.userId}`, () => removeIncidentResponder(id, r.userId))
+                    }
+                  >
+                    Gỡ
+                  </Button>
+                </Stack>
+              ))}
+            </Stack>
+          </Card>
+
           {incident.messages.length > 0 && (
             <Card sx={{ mb: 3 }}>
               <CardHeader title="Telegram" />
@@ -453,11 +584,19 @@ export function IncidentDetailsView({ id }: { id: string }) {
       <Dialog fullWidth maxWidth="sm" open={editOpen} onClose={() => setEditOpen(false)}>
         <EditForm
           incident={incident}
-          isAdmin={isAdmin}
           onClose={() => setEditOpen(false)}
           onSubmit={(input) => run('edit', () => updateIncident(id, input))}
         />
       </Dialog>
+
+      <AddResponderDialog
+        open={responderOpen}
+        incidentId={id}
+        incidentNumber={incident.number}
+        responderIds={incident.responders.map((r) => r.userId)}
+        onClose={() => setResponderOpen(false)}
+        onDone={(updated) => mutate(updated, { revalidate: false })}
+      />
 
       <AttachGroupsDialog
         open={attachOpen}
@@ -596,15 +735,15 @@ type EditInput = {
 
 type EditFormProps = {
   incident: IncidentDetails;
-  isAdmin: boolean;
   onClose: () => void;
   onSubmit: (input: EditInput) => Promise<boolean>;
 };
 
-function EditForm({ incident, isAdmin, onClose, onSubmit }: EditFormProps) {
+function EditForm({ incident, onClose, onSubmit }: EditFormProps) {
   const { destinations } = useDestinations();
-  // Danh sách người dùng chỉ Admin xem được; người khác dùng nút "Nhận chỉ huy".
-  const { users } = useUsers(isAdmin);
+  const { users } = useUserOptions();
+  const commanderMissing =
+    !!incident.commanderId && !users.some((u) => u.id === incident.commanderId);
   const [title, setTitle] = useState(incident.title);
   const [severity, setSeverity] = useState<IncidentSeverity>(incident.severity);
   const [summary, setSummary] = useState(incident.summary);
@@ -663,23 +802,22 @@ function EditForm({ incident, isAdmin, onClose, onSubmit }: EditFormProps) {
             helperText={`${summary.trim().length}/2000`}
             error={summary.trim().length > 2000}
           />
-          {isAdmin && (
-            <TextField
-              select
-              label="Chỉ huy"
-              value={commanderId}
-              onChange={(e) => setCommanderId(e.target.value)}
-            >
-              {!incident.commanderId && <MenuItem value="">Chưa có</MenuItem>}
-              {users
-                .filter((u) => !u.disabledAt || u.id === incident.commanderId)
-                .map((u) => (
-                  <MenuItem key={u.id} value={u.id}>
-                    {u.displayName}
-                  </MenuItem>
-                ))}
-            </TextField>
-          )}
+          <TextField
+            select
+            label="Chỉ huy"
+            value={commanderId}
+            onChange={(e) => setCommanderId(e.target.value)}
+          >
+            {!incident.commanderId && <MenuItem value="">Chưa có</MenuItem>}
+            {commanderMissing && (
+              <MenuItem value={incident.commanderId ?? ''}>{incident.commanderName}</MenuItem>
+            )}
+            {users.map((u) => (
+              <MenuItem key={u.id} value={u.id}>
+                {u.name}
+              </MenuItem>
+            ))}
+          </TextField>
           <TextField
             select
             label="Gửi Telegram tới"

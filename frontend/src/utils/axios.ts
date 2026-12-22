@@ -68,6 +68,9 @@ export const endpoints = {
     notes: (id: string) => `/api/incidents/${id}/notes`,
     groups: (id: string) => `/api/incidents/${id}/groups`,
     group: (id: string, groupId: string) => `/api/incidents/${id}/groups/${groupId}`,
+    responders: (id: string) => `/api/incidents/${id}/responders`,
+    responder: (id: string, userId: string) => `/api/incidents/${id}/responders/${userId}`,
+    join: (id: string) => `/api/incidents/${id}/join`,
   },
   silences: {
     list: '/api/silences',
@@ -92,6 +95,7 @@ export const endpoints = {
   auditLog: '/api/audit-log',
   users: {
     list: '/api/users',
+    options: '/api/users/options',
     details: (id: string) => `/api/users/${id}`,
     resetPassword: (id: string) => `/api/users/${id}/reset-password`,
     resetTotp: (id: string) => `/api/users/${id}/reset-totp`,

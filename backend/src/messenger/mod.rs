@@ -5,6 +5,7 @@
 //! - [`dispatch`] chạy nền, nhận việc bằng lease (`claimed_until`) rồi gọi Telegram ngoài transaction.
 //! - [`storm`]: nhiều nhóm mới trong thời gian ngắn trên một Destination → một tin tóm tắt bão thay cho tin gốc riêng.
 pub mod actions;
+pub mod commands;
 pub mod dispatch;
 pub mod incident;
 pub mod poll;

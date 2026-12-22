@@ -1,11 +1,12 @@
 //! Incident (L3): GET/POST /api/incidents, GET/PATCH/DELETE /api/incidents/{id},
-//! POST /api/incidents/{id}/{updates|notes|groups}, DELETE /api/incidents/{id}/groups/{groupId}.
+//! POST /api/incidents/{id}/{updates|notes|groups|responders|join}, DELETE /api/incidents/{id}/groups/{groupId},
+//! DELETE /api/incidents/{id}/responders/{userId}.
 //! Mọi người đăng nhập thao tác được; chỉ Admin xoá. Lõi gắn / gỡ nhóm ở `crate::incidents`.
 use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::groups;
-use crate::incidents::{self as core, IncidentRef, MAX_ATTACH, MAX_TEXT, MAX_TITLE};
+use crate::incidents::{self as core, IncidentRef, ResponderVia, MAX_ATTACH, MAX_TEXT, MAX_TITLE};
 use crate::routes::destinations::double_option;
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
@@ -88,12 +89,29 @@ pub struct MessageDto {
     next_attempt_at: DateTime<Utc>,
 }
 
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponderDto {
+    user_id: Uuid,
+    user_name: String,
+    telegram_linked: bool,
+    /// `user` | `schedule` | `self`.
+    via: String,
+    schedule_name: Option<String>,
+    added_by_name: Option<String>,
+    added_at: DateTime<Utc>,
+    joined_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentDetails {
     #[serde(flatten)]
     incident: IncidentDto,
     groups: Vec<IncidentGroupDto>,
+    responders: Vec<ResponderDto>,
+    /// Nhóm đang mở, chưa thuộc Incident mở, cùng `cluster` + `namespace` với một nhóm của Incident.
+    suggested_groups: Vec<IncidentGroupDto>,
     timeline: Vec<EventDto>,
     messages: Vec<MessageDto>,
 }
@@ -159,6 +177,20 @@ pub async fn list(
     Ok(Json(Page { items, total }))
 }
 
+/// Số nhóm gợi ý gắn tối đa.
+const MAX_SUGGESTED: i64 = 10;
+
+/// `cluster`, `namespace` của mỗi nhóm (`id`, `cluster`, `namespace`): lấy từ Group key, thiếu thì từ giá trị chung của
+/// các alert đang firing (khác nhau → NULL, không gợi ý). Thêm `WHERE` cho `alert_groups g`.
+pub(crate) const GROUP_KEYS: &str = "SELECT g.id, \
+       COALESCE(g.group_key->>'cluster', (SELECT CASE WHEN COUNT(DISTINCT a.labels->>'cluster') = 1 \
+         THEN MIN(a.labels->>'cluster') END FROM alerts a WHERE a.alert_group_id = g.id AND a.status = 'firing')) \
+         AS cluster, \
+       COALESCE(g.group_key->>'namespace', (SELECT CASE WHEN COUNT(DISTINCT a.labels->>'namespace') = 1 \
+         THEN MIN(a.labels->>'namespace') END FROM alerts a WHERE a.alert_group_id = g.id AND a.status = 'firing')) \
+         AS namespace \
+     FROM alert_groups g";
+
 async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<IncidentDto> {
     sqlx::query_as(AssertSqlSafe(format!("{SELECT_INCIDENT} WHERE i.id = $1")))
         .bind(id)
@@ -178,6 +210,34 @@ async fn load_details(conn: &mut PgConnection, id: Uuid) -> AppResult<IncidentDe
     .bind(id)
     .fetch_all(&mut *conn)
     .await?;
+    let responders = sqlx::query_as(
+        "SELECT r.user_id, u.display_name AS user_name, u.telegram_user_id IS NOT NULL AS telegram_linked, r.via, \
+           r.schedule_name, a.display_name AS added_by_name, r.added_at, r.joined_at \
+         FROM incident_responders r JOIN users u ON u.id = r.user_id LEFT JOIN users a ON a.id = r.added_by \
+         WHERE r.incident_id = $1 ORDER BY r.added_at, u.display_name",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let suggested_groups = if incident.status == "resolved" {
+        Vec::new()
+    } else {
+        sqlx::query_as(AssertSqlSafe(format!(
+            "WITH keys AS ({GROUP_KEYS} WHERE g.status <> 'resolved' OR g.incident_id = $1) \
+             SELECT g.id, g.number, g.title, g.status, g.severity, g.firing_count, r.name AS route_name, \
+               u.display_name AS owner_name, g.last_alert_at \
+             FROM alert_groups g JOIN keys k ON k.id = g.id \
+             LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id \
+             WHERE g.status <> 'resolved' AND g.incident_id IS DISTINCT FROM $1 \
+               AND NOT EXISTS (SELECT 1 FROM incidents oi WHERE oi.id = g.incident_id AND oi.status <> 'resolved') \
+               AND EXISTS (SELECT 1 FROM alert_groups ig JOIN keys ik ON ik.id = ig.id \
+                           WHERE ig.incident_id = $1 AND ik.cluster = k.cluster AND ik.namespace = k.namespace) \
+             ORDER BY g.last_alert_at DESC LIMIT {MAX_SUGGESTED}"
+        )))
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?
+    };
     let timeline = sqlx::query_as(
         "SELECT e.id, e.at, e.kind, e.loud, e.actor_id, u.display_name AS actor_name, e.detail \
          FROM incident_events e LEFT JOIN users u ON u.id = e.actor_id \
@@ -202,6 +262,8 @@ async fn load_details(conn: &mut PgConnection, id: Uuid) -> AppResult<IncidentDe
     Ok(IncidentDetails {
         incident,
         groups,
+        responders,
+        suggested_groups,
         timeline,
         messages,
     })
@@ -216,6 +278,15 @@ pub async fn details(
     Ok(Json(load_details(&mut conn, id).await?))
 }
 
+/// Dòng Audit log của một lệnh Incident; `via` = nguồn khác web/API (`telegram`).
+fn entry(user: &CurrentUser, via: Option<&'static str>, action: &'static str, id: Uuid, number: i64) -> Entry {
+    let entry = Entry::user(user, action, "incident", id, format!("INC-{number}"));
+    match via {
+        Some(via) => entry.via(via),
+        None => entry,
+    }
+}
+
 /// Dạng ghi vào audit log (không có trường đếm).
 fn audit_view(i: &IncidentDto) -> Value {
     json!({
@@ -228,7 +299,7 @@ fn audit_view(i: &IncidentDto) -> Value {
     })
 }
 
-async fn lock_incident(conn: &mut PgConnection, id: Uuid) -> AppResult<IncidentRef> {
+pub(crate) async fn lock_incident(conn: &mut PgConnection, id: Uuid) -> AppResult<IncidentRef> {
     sqlx::query_as("SELECT id, number, title FROM incidents WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -282,7 +353,7 @@ async fn commander_detail(conn: &mut PgConnection, id: Option<Uuid>) -> AppResul
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateInput {
     title: Option<String>,
@@ -294,6 +365,16 @@ pub struct CreateInput {
     destination_id: Option<Option<Uuid>>,
     #[serde(default)]
     alert_group_ids: Vec<Uuid>,
+}
+
+impl CreateInput {
+    /// Khai báo từ một nhóm với mọi giá trị mặc định (nút Telegram).
+    pub(crate) fn from_group(group_id: Uuid) -> Self {
+        Self {
+            alert_group_ids: vec![group_id],
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(FromRow)]
@@ -308,10 +389,22 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<CreateInput>,
 ) -> AppResult<(StatusCode, Json<IncidentDetails>)> {
-    let ids = group_ids(body.alert_group_ids)?;
     let mut tx = state.pool.begin().await?;
     groups::lock(&mut tx).await?;
+    let (id, _) = declare(&mut tx, &user, None, body).await?;
+    let details = load_details(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(details)))
+}
 
+/// Khai báo Incident (web hoặc nút Telegram, `via = Some("telegram")`). Trả (id, số). Gọi dưới `groups::lock`.
+pub(crate) async fn declare(
+    tx: &mut PgConnection,
+    user: &CurrentUser,
+    via: Option<&'static str>,
+    body: CreateInput,
+) -> AppResult<(Uuid, i64)> {
+    let ids = group_ids(body.alert_group_ids)?;
     let first: Option<FirstGroup> = match ids.first() {
         Some(id) => Some(
             sqlx::query_as(
@@ -342,13 +435,13 @@ pub async fn create(
         return Err(core::bad(format!("Mô tả ảnh hưởng không quá {MAX_TEXT} ký tự.")));
     }
     let commander = body.commander_id.unwrap_or(user.id);
-    check_user(&mut tx, commander).await?;
+    check_user(tx, commander).await?;
     let destination = match body.destination_id {
         Some(d) => d,
         None => first.as_ref().and_then(|g| g.destination_id),
     };
     if let Some(d) = destination {
-        check_destination(&mut tx, d).await?;
+        check_destination(tx, d).await?;
     }
 
     let id = Uuid::new_v4();
@@ -371,23 +464,30 @@ pub async fn create(
     .await?;
     let mut detail = json!({ "title": title, "severity": severity });
     if commander != user.id {
-        detail["commander"] = commander_detail(&mut tx, Some(commander)).await?;
+        detail["commander"] = commander_detail(tx, Some(commander)).await?;
     }
-    core::event(&mut tx, id, "declared", true, Some(user.id), detail).await?;
+    if let Some(via) = via {
+        detail["via"] = json!(via);
+    }
+    core::event(tx, id, "declared", true, Some(user.id), detail).await?;
     let incident = IncidentRef { id, number, title };
     for group_id in &ids {
-        core::attach_group(&mut tx, &incident, *group_id, user.id).await?;
+        core::attach_group(tx, &incident, *group_id, user.id).await?;
     }
 
-    let details = load_details(&mut tx, id).await?;
-    let mut changes = audit::diff(None, Some(&audit_view(&details.incident)), &[]);
+    let after = fetch_one(tx, id).await?;
+    let mut changes = audit::diff(None, Some(&audit_view(&after)), &[]);
     if !ids.is_empty() {
-        changes["alertGroups"] = json!({ "to": details.groups.iter().map(|g| g.number).collect::<Vec<_>>() });
+        let numbers: Vec<i64> =
+            sqlx::query_scalar("SELECT number FROM alert_groups WHERE incident_id = $1 ORDER BY number")
+                .bind(id)
+                .fetch_all(&mut *tx)
+                .await?;
+        changes["alertGroups"] = json!({ "to": numbers });
     }
-    let entry = Entry::user(&user, "incident.create", "incident", id, format!("INC-{number}")).changes(changes);
-    audit::record(&mut tx, &entry).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(details)))
+    let entry = entry(user, via, "incident.create", id, number).changes(changes);
+    audit::record(tx, &entry).await?;
+    Ok((id, number))
 }
 
 #[derive(Deserialize)]
@@ -412,6 +512,18 @@ async fn set_status(conn: &mut PgConnection, id: Uuid, to: &str) -> sqlx::Result
     .bind(to)
     .execute(&mut *conn)
     .await?;
+    // Tin gốc của các nhóm gắn: nút `🚨 Incident` ẩn / hiện theo Incident còn mở hay không.
+    let updated = sqlx::query(
+        "UPDATE group_messages SET dirty = (storm_id IS NULL), version = version + 1, updated_at = now() \
+         WHERE destination_id IS NOT NULL AND alert_group_id IN (SELECT id FROM alert_groups WHERE incident_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if updated > 0 {
+        crate::messenger::notify(conn).await?;
+    }
     Ok(())
 }
 
@@ -530,36 +642,43 @@ pub async fn post_update(
     Path(id): Path<Uuid>,
     Json(body): Json<TextInput>,
 ) -> AppResult<Json<IncidentDetails>> {
-    let text = core::text(&body.text, MAX_TEXT, "Nội dung cập nhật")?;
     let mut tx = state.pool.begin().await?;
     groups::lock(&mut tx).await?;
-    let before = fetch_one(&mut tx, id).await?;
-    let mut detail = json!({ "text": text });
-    let status = body
-        .status
-        .map(|s| s.trim().to_lowercase())
-        .filter(|s| *s != before.status);
-    if let Some(status) = &status {
-        core::check_transition(&before.status, status).map_err(core::bad)?;
-        set_status(&mut tx, id, status).await?;
-        detail["from"] = json!(before.status);
-        detail["to"] = json!(status);
-    }
-    core::event(&mut tx, id, "update", true, Some(user.id), detail).await?;
-    if let Some(status) = &status {
-        let entry = Entry::user(
-            &user,
-            "incident.update",
-            "incident",
-            id,
-            format!("INC-{}", before.number),
-        )
-        .changes(json!({ "status": { "from": before.status, "to": status } }));
-        audit::record(&mut tx, &entry).await?;
-    }
+    add_update(&mut tx, &user, None, id, &body.text, body.status.as_deref()).await?;
     let details = load_details(&mut tx, id).await?;
     tx.commit().await?;
     Ok(Json(details))
+}
+
+/// Cập nhật tình hình (web hoặc lệnh `/update` trong Telegram). Gọi dưới `groups::lock`.
+pub(crate) async fn add_update(
+    tx: &mut PgConnection,
+    user: &CurrentUser,
+    via: Option<&'static str>,
+    id: Uuid,
+    text: &str,
+    status: Option<&str>,
+) -> AppResult<()> {
+    let text = core::text(text, MAX_TEXT, "Nội dung cập nhật")?;
+    let before = fetch_one(tx, id).await?;
+    let mut detail = json!({ "text": text });
+    if let Some(via) = via {
+        detail["via"] = json!(via);
+    }
+    let status = status.map(|s| s.trim().to_lowercase()).filter(|s| *s != before.status);
+    if let Some(status) = &status {
+        core::check_transition(&before.status, status).map_err(core::bad)?;
+        set_status(tx, id, status).await?;
+        detail["from"] = json!(before.status);
+        detail["to"] = json!(status);
+    }
+    core::event(tx, id, "update", true, Some(user.id), detail).await?;
+    if let Some(status) = &status {
+        let entry = entry(user, via, "incident.update", id, before.number)
+            .changes(json!({ "status": { "from": before.status, "to": status } }));
+        audit::record(tx, &entry).await?;
+    }
+    Ok(())
 }
 
 /// Ghi chú nội bộ (quiet, chỉ trên web).
@@ -685,4 +804,82 @@ pub async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): 
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponderInput {
+    user_id: Option<Uuid>,
+    schedule_id: Option<Uuid>,
+}
+
+/// Thêm người hỗ trợ theo người hoặc theo người đang trực của một lịch.
+pub async fn add_responder(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ResponderInput>,
+) -> AppResult<Json<IncidentDetails>> {
+    let mut tx = state.pool.begin().await?;
+    groups::lock(&mut tx).await?;
+    let incident = lock_incident(&mut tx, id).await?;
+    let (target, via) = match (body.user_id, body.schedule_id) {
+        (Some(user_id), None) => (user_id, ResponderVia::User),
+        (None, Some(schedule_id)) => {
+            crate::oncall::refresh(&mut tx, Some(schedule_id)).await?;
+            let row: (String, Option<Uuid>) =
+                sqlx::query_as("SELECT name, current_user_id FROM oncall_schedules WHERE id = $1")
+                    .bind(schedule_id)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .ok_or_else(|| core::bad("Lịch trực không tồn tại."))?;
+            let (name, current) = row;
+            let current = current.ok_or_else(|| core::bad(format!("Lịch {name} hiện không có ai trực.")))?;
+            (current, ResponderVia::Schedule { id: schedule_id, name })
+        }
+        _ => return Err(core::bad("Chọn một người hoặc một lịch trực.")),
+    };
+    core::add_responder(&mut tx, &incident, target, user.id, via, None).await?;
+    let name: String = sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
+        .bind(target)
+        .fetch_one(&mut *tx)
+        .await?;
+    let entry = entry(&user, None, "incident.responder_add", id, incident.number)
+        .changes(json!({ "responders": { "to": [name] } }));
+    audit::record(&mut tx, &entry).await?;
+    let details = load_details(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(Json(details))
+}
+
+pub async fn remove_responder(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, user_id)): Path<(Uuid, Uuid)>,
+) -> AppResult<Json<IncidentDetails>> {
+    let mut tx = state.pool.begin().await?;
+    groups::lock(&mut tx).await?;
+    let incident = lock_incident(&mut tx, id).await?;
+    let name = core::remove_responder(&mut tx, &incident, user_id, user.id).await?;
+    let entry = entry(&user, None, "incident.responder_remove", id, incident.number)
+        .changes(json!({ "responders": { "from": [name] } }));
+    audit::record(&mut tx, &entry).await?;
+    let details = load_details(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(Json(details))
+}
+
+/// Người gọi tự tham gia Incident.
+pub async fn join(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<IncidentDetails>> {
+    let mut tx = state.pool.begin().await?;
+    groups::lock(&mut tx).await?;
+    let incident = lock_incident(&mut tx, id).await?;
+    core::join(&mut tx, &incident, user.id, None).await?;
+    let details = load_details(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(Json(details))
 }

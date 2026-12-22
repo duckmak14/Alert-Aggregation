@@ -21,8 +21,11 @@ import {
   useIncidents,
   createIncident,
   useAlertGroups,
+  useUserOptions,
   useDestinations,
+  useOncallSchedules,
   attachIncidentGroups,
+  addIncidentResponder,
 } from 'src/api/alerting';
 
 import { useSnackbar } from 'src/components/snackbar';
@@ -370,6 +373,120 @@ function AttachGroupsForm({
           onClick={submit}
         >
           Gắn {selected.length || ''} nhóm
+        </Button>
+      </DialogActions>
+    </>
+  );
+}
+
+// ----------------------------------------------------------------------
+
+type AddResponderProps = {
+  open: boolean;
+  incidentId: string;
+  incidentNumber: number;
+  /** Người đã là người hỗ trợ: không chọn lại. */
+  responderIds: string[];
+  onClose: () => void;
+  onDone: (updated: IncidentDetails) => void;
+};
+
+export function AddResponderDialog(props: AddResponderProps) {
+  return (
+    <Dialog fullWidth maxWidth="xs" open={props.open} onClose={props.onClose}>
+      <AddResponderForm {...props} />
+    </Dialog>
+  );
+}
+
+function AddResponderForm({
+  incidentId,
+  incidentNumber,
+  responderIds,
+  onClose,
+  onDone,
+}: AddResponderProps) {
+  const { enqueueSnackbar } = useSnackbar();
+  const { users } = useUserOptions();
+  const { schedules } = useOncallSchedules();
+  const [mode, setMode] = useState<'user' | 'schedule'>('user');
+  const [userId, setUserId] = useState('');
+  const [scheduleId, setScheduleId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const chosen = mode === 'user' ? userId : scheduleId;
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      const updated = await addIncidentResponder(
+        incidentId,
+        mode === 'user' ? { userId } : { scheduleId }
+      );
+      onDone(updated);
+      onClose();
+    } catch (e) {
+      enqueueSnackbar(errorMessage(e), { variant: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <DialogTitle>Thêm người hỗ trợ INC-{incidentNumber}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2.5} sx={{ pt: 1 }}>
+          <TextField
+            select
+            label="Thêm theo"
+            value={mode}
+            onChange={(e) => setMode(e.target.value as 'user' | 'schedule')}
+          >
+            <MenuItem value="user">Người</MenuItem>
+            <MenuItem value="schedule">Người đang trực của lịch</MenuItem>
+          </TextField>
+          {mode === 'user' ? (
+            <TextField
+              select
+              label="Người"
+              value={userId}
+              onChange={(e) => setUserId(e.target.value)}
+            >
+              {users
+                .filter((u) => !responderIds.includes(u.id))
+                .map((u) => (
+                  <MenuItem key={u.id} value={u.id}>
+                    {u.name}
+                  </MenuItem>
+                ))}
+            </TextField>
+          ) : (
+            <TextField
+              select
+              label="Lịch trực"
+              value={scheduleId}
+              onChange={(e) => setScheduleId(e.target.value)}
+              helperText="Thêm người đang trực lúc này; đổi ca sau đó không đổi người hỗ trợ."
+            >
+              {schedules.map((sc) => (
+                <MenuItem key={sc.id} value={sc.id} disabled={!sc.current}>
+                  {sc.name} — {sc.current ? sc.current.name : 'không có ai trực'}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+            Người được thêm nhận tin riêng từ bot (nếu đã liên kết Telegram) và được nhắc tên trong
+            group của Incident.
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button color="inherit" variant="outlined" onClick={onClose}>
+          Huỷ
+        </Button>
+        <Button variant="contained" loading={saving} disabled={!chosen} onClick={submit}>
+          Thêm
         </Button>
       </DialogActions>
     </>
