@@ -9,6 +9,7 @@ import type {
   Silence,
   ApiToken,
   Snapshot,
+  Incident,
   TotpSetup,
   UserAdmin,
   AlertGroup,
@@ -19,10 +20,13 @@ import type {
   GroupCommand,
   RecoveryCodes,
   ApiTokenScope,
+  IncidentStatus,
   OncallSchedule,
   OncallOverride,
+  IncidentDetails,
   CreatedApiToken,
   RouteTestResult,
+  IncidentSeverity,
   EscalationPolicy,
   TelegramLinkCode,
   AlertGroupDetails,
@@ -154,6 +158,70 @@ export async function unsilenceGroup(id: string) {
 
 export async function expireSilence(integrationId: string, silenceId: string) {
   await axios.delete(endpoints.silences.details(integrationId, silenceId));
+}
+
+// ----------------------------------------------------------------------
+// Incident (L3)
+
+export function useIncidents(params: { status?: 'open' | 'resolved' | 'all'; severity?: string; page?: number; pageSize?: number }) {
+  const { data, isLoading, error, mutate } = useSWR<Page<Incident>>(
+    withQuery(endpoints.incidents.list, params),
+    fetcher,
+    REFRESH
+  );
+  return { incidents: data?.items ?? [], total: data?.total ?? 0, isLoading, error, mutate };
+}
+
+export function useIncident(id: string) {
+  const { data, isLoading, error, mutate } = useSWR<IncidentDetails>(endpoints.incidents.details(id), fetcher, REFRESH);
+  return { incident: data, isLoading, error, mutate };
+}
+
+export type IncidentInput = {
+  title: string;
+  severity: IncidentSeverity;
+  summary: string;
+  status: IncidentStatus;
+  commanderId: string;
+  /** `null` = không gửi Telegram. */
+  destinationId: string | null;
+  alertGroupIds: string[];
+};
+
+export async function createIncident(input: Partial<Omit<IncidentInput, 'status'>>) {
+  const res = await axios.post<IncidentDetails>(endpoints.incidents.list, input);
+  return res.data;
+}
+
+export async function updateIncident(id: string, input: Partial<Omit<IncidentInput, 'alertGroupIds'>>) {
+  const res = await axios.patch<IncidentDetails>(endpoints.incidents.details(id), input);
+  return res.data;
+}
+
+/** Cập nhật tình hình (gửi Telegram); kèm `status` thì đổi trạng thái luôn. */
+export async function postIncidentUpdate(id: string, text: string, status?: IncidentStatus) {
+  const res = await axios.post<IncidentDetails>(endpoints.incidents.updates(id), { text, status });
+  return res.data;
+}
+
+/** Ghi chú nội bộ, không gửi Telegram. */
+export async function addIncidentNote(id: string, text: string) {
+  const res = await axios.post<IncidentDetails>(endpoints.incidents.notes(id), { text });
+  return res.data;
+}
+
+export async function attachIncidentGroups(id: string, alertGroupIds: string[]) {
+  const res = await axios.post<IncidentDetails>(endpoints.incidents.groups(id), { alertGroupIds });
+  return res.data;
+}
+
+export async function detachIncidentGroup(id: string, groupId: string) {
+  const res = await axios.delete<IncidentDetails>(endpoints.incidents.group(id, groupId));
+  return res.data;
+}
+
+export async function deleteIncident(id: string) {
+  await axios.delete(endpoints.incidents.details(id));
 }
 
 // ----------------------------------------------------------------------

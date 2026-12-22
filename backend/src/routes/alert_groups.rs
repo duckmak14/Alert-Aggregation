@@ -51,6 +51,8 @@ pub struct GroupDto {
     updated_at: DateTime<Utc>,
     resolved_at: Option<DateTime<Utc>>,
     last_alert_at: DateTime<Utc>,
+    /// Incident (L3) nhóm đang thuộc: `{ id, number, title, status, severity }`.
+    incident: Option<DbJson<Value>>,
 }
 
 #[derive(Serialize)]
@@ -66,7 +68,9 @@ const SELECT_GROUP: &str = "SELECT g.id, g.number, g.title, g.status, g.severity
      (SELECT COUNT(*) FROM alert_group_alerts ga WHERE ga.alert_group_id = g.id) AS alert_count, \
      ARRAY(SELECT DISTINCT i.name FROM alert_group_alerts ga JOIN alerts a ON a.id = ga.alert_id \
            JOIN integrations i ON i.id = a.integration_id WHERE ga.alert_group_id = g.id ORDER BY i.name) AS integrations, \
-     g.created_at, g.updated_at, g.resolved_at, g.last_alert_at \
+     g.created_at, g.updated_at, g.resolved_at, g.last_alert_at, \
+     (SELECT jsonb_build_object('id', inc.id, 'number', inc.number, 'title', inc.title, 'status', inc.status, \
+        'severity', inc.severity) FROM incidents inc WHERE inc.id = g.incident_id) AS incident \
      FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id";
 
 const STATUSES: [&str; 4] = ["firing", "acknowledged", "snoozed", "resolved"];

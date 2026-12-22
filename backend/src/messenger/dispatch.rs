@@ -3,6 +3,7 @@
 //! Nhận việc bằng lease `claimed_until` trong một câu lệnh ngắn (không giữ khoá dòng hay `groups::lock` khi gọi mạng),
 //! nên groups writer không bao giờ phải chờ Telegram và nhiều replica không gửi trùng.
 use super::actions;
+use super::incident::{self, IncidentGroupView, IncidentView};
 use super::render::{self, Action, AlertView, EntryView, GroupView, StormGroupView, StormView};
 use super::storm;
 use super::telegram::{Telegram, TgError};
@@ -86,6 +87,7 @@ struct GroupRow {
     owner_name: Option<String>,
     resolver_name: Option<String>,
     oncall_name: Option<String>,
+    incident_number: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -113,6 +115,10 @@ async fn process_next(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
     }
     // Tin riêng escalation: ít và gấp, đi trước tin gốc.
     if let Some(pause) = process_direct(d).await? {
+        return Ok(Some(pause));
+    }
+    // Incident (L3): ít, do người khai báo, đi trước tin gốc từng nhóm.
+    if let Some(pause) = process_incident(d).await? {
         return Ok(Some(pause));
     }
     let claimed: Option<Claimed> = sqlx::query_as(
@@ -181,7 +187,8 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
                 (SELECT ru.display_name FROM timeline_entries t JOIN users ru ON ru.id = t.actor_id \
                  WHERE t.alert_group_id = g.id AND t.kind = 'resolved' ORDER BY t.id DESC LIMIT 1) AS resolver_name, \
                 (SELECT ou.display_name FROM oncall_schedules s JOIN users ou ON ou.id = s.current_user_id \
-                 WHERE s.id = r.oncall_schedule_id) AS oncall_name \
+                 WHERE s.id = r.oncall_schedule_id) AS oncall_name, \
+                (SELECT i.number FROM incidents i WHERE i.id = g.incident_id) AS incident_number \
          FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id LEFT JOIN users u ON u.id = g.owner_id \
          WHERE g.id = $1",
     )
@@ -221,6 +228,7 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> Result<bool, Failure> {
         owner_name: group.owner_name,
         resolver_name: group.resolver_name,
         oncall_name: group.oncall_name,
+        incident_number: group.incident_number,
     };
     let alerts: Vec<AlertView> = alerts
         .into_iter()
@@ -593,6 +601,195 @@ async fn process_direct(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
             Ok(Some(pause))
         }
     }
+}
+
+#[derive(FromRow)]
+struct ClaimedIncident {
+    id: i64,
+    incident_id: Uuid,
+    chat_id: i64,
+    message_thread_id: Option<i64>,
+    message_id: Option<i64>,
+    rendered_hash: Option<String>,
+    version: i64,
+    last_event_id_sent: i64,
+    attempts: i32,
+}
+
+#[derive(FromRow)]
+struct IncidentRow {
+    number: i64,
+    title: String,
+    severity: String,
+    status: String,
+    summary: String,
+    commander_name: Option<String>,
+    declared_at: DateTime<Utc>,
+    resolved_at: Option<DateTime<Utc>>,
+}
+
+/// Gửi / sửa tin gốc Incident (L3) và reply sự kiện loud. `None` = không có tin nào đến hạn.
+async fn process_incident(d: &Dispatcher) -> anyhow::Result<Option<Duration>> {
+    let claimed: Option<ClaimedIncident> = sqlx::query_as(
+        "UPDATE incident_messages SET claimed_until = now() + make_interval(secs => $1) \
+         WHERE id = (SELECT id FROM incident_messages \
+                     WHERE dirty AND NOT blocked AND destination_id IS NOT NULL AND next_attempt_at <= now() \
+                       AND (claimed_until IS NULL OR claimed_until < now()) \
+                     ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         RETURNING id, incident_id, chat_id, message_thread_id, message_id, rendered_hash, version, \
+                   last_event_id_sent, attempts",
+    )
+    .bind(LEASE_SECONDS as f64)
+    .fetch_optional(&d.pool)
+    .await?;
+    let Some(row) = claimed else {
+        return Ok(None);
+    };
+
+    match deliver_incident(d, &row).await {
+        Ok(called) => {
+            sqlx::query(
+                "UPDATE incident_messages SET claimed_until = NULL, attempts = 0, last_error = NULL, \
+                   dirty = (version <> $2), updated_at = now() WHERE id = $1",
+            )
+            .bind(row.id)
+            .bind(row.version)
+            .execute(&d.pool)
+            .await?;
+            Ok(Some(if called { PACE } else { Duration::ZERO }))
+        }
+        Err(Failure::Db(error)) => Err(error),
+        Err(Failure::Telegram(error)) => {
+            let attempts = row.attempts + 1;
+            let message = error.to_string();
+            let (delay, blocked, forget_root, pause) = classify(&error, attempts);
+            tracing::warn!(incident_message = row.id, attempts, blocked, error = %message, "gửi tin Incident lỗi");
+            sqlx::query(
+                "UPDATE incident_messages SET claimed_until = NULL, attempts = $2, last_error = $3, blocked = $4, \
+                   next_attempt_at = now() + make_interval(secs => $5), \
+                   message_id = CASE WHEN $6 THEN NULL ELSE message_id END, \
+                   rendered_hash = CASE WHEN $6 THEN NULL ELSE rendered_hash END, updated_at = now() \
+                 WHERE id = $1",
+            )
+            .bind(row.id)
+            .bind(attempts)
+            .bind(&message)
+            .bind(blocked)
+            .bind(delay as f64)
+            .bind(forget_root)
+            .execute(&d.pool)
+            .await?;
+            Ok(Some(pause))
+        }
+    }
+}
+
+/// Như `deliver` của nhóm: lưu tiến độ ngay sau mỗi lần gọi thành công. Trả `true` nếu có gọi Telegram.
+async fn deliver_incident(d: &Dispatcher, row: &ClaimedIncident) -> Result<bool, Failure> {
+    let Some(i): Option<IncidentRow> = sqlx::query_as(
+        "SELECT i.number, i.title, i.severity, i.status, i.summary, u.display_name AS commander_name, \
+                i.declared_at, i.resolved_at \
+         FROM incidents i LEFT JOIN users u ON u.id = i.commander_id WHERE i.id = $1",
+    )
+    .bind(row.incident_id)
+    .fetch_optional(&d.pool)
+    .await?
+    else {
+        return Ok(false);
+    };
+    let groups: Vec<(i64, String)> =
+        sqlx::query_as("SELECT number, status FROM alert_groups WHERE incident_id = $1 ORDER BY number")
+            .bind(row.incident_id)
+            .fetch_all(&d.pool)
+            .await?;
+    let entries: Vec<EntryRow> = sqlx::query_as(
+        "SELECT id, kind, detail FROM incident_events WHERE incident_id = $1 AND loud AND id > $2 ORDER BY id",
+    )
+    .bind(row.incident_id)
+    .bind(row.last_event_id_sent)
+    .fetch_all(&d.pool)
+    .await?;
+
+    let view = IncidentView {
+        number: i.number,
+        title: i.title,
+        severity: i.severity,
+        status: i.status,
+        summary: i.summary,
+        commander_name: i.commander_name,
+        declared_at: i.declared_at,
+        resolved_at: i.resolved_at,
+    };
+    let groups: Vec<IncidentGroupView> = groups
+        .into_iter()
+        .map(|(number, status)| IncidentGroupView { number, status })
+        .collect();
+    let entries: Vec<EntryView> = entries
+        .into_iter()
+        .map(|e| EntryView {
+            id: e.id,
+            kind: e.kind,
+            detail: e.detail.0,
+        })
+        .collect();
+    let text = incident::render_root(&view, &groups);
+    let hash = render::content_hash(&text);
+    let actions = render::plan(
+        row.message_id.is_some(),
+        &hash,
+        row.rendered_hash.as_deref(),
+        incident::render_replies(&entries),
+    );
+
+    let mut message_id = row.message_id;
+    let mut called = false;
+    for action in actions {
+        if called {
+            tokio::time::sleep(PACE).await;
+        }
+        called = true;
+        match action {
+            Action::SendRoot { up_to } => {
+                let id = d
+                    .telegram
+                    .send_message(row.chat_id, row.message_thread_id, &text, None, None)
+                    .await?;
+                message_id = Some(id);
+                sqlx::query(
+                    "UPDATE incident_messages SET message_id = $2, rendered_hash = $3, sent_at = now(), \
+                       updated_at = now(), last_event_id_sent = GREATEST(last_event_id_sent, COALESCE($4, 0)) \
+                     WHERE id = $1",
+                )
+                .bind(row.id)
+                .bind(id)
+                .bind(&hash)
+                .bind(up_to)
+                .execute(&d.pool)
+                .await?;
+            }
+            Action::EditRoot => {
+                let id = message_id.expect("EditRoot chỉ có khi đã có tin gốc");
+                d.telegram.edit_message_text(row.chat_id, id, &text, None).await?;
+                sqlx::query("UPDATE incident_messages SET rendered_hash = $2, updated_at = now() WHERE id = $1")
+                    .bind(row.id)
+                    .bind(&hash)
+                    .execute(&d.pool)
+                    .await?;
+            }
+            Action::Reply { text, up_to } => {
+                let root = message_id.expect("reply luôn sau tin gốc");
+                d.telegram
+                    .send_message(row.chat_id, row.message_thread_id, &text, Some(root), None)
+                    .await?;
+                sqlx::query("UPDATE incident_messages SET last_event_id_sent = $2, updated_at = now() WHERE id = $1")
+                    .bind(row.id)
+                    .bind(up_to)
+                    .execute(&d.pool)
+                    .await?;
+            }
+        }
+    }
+    Ok(called)
 }
 
 /// Thời gian chờ trước lần thử thứ `attempts` (đếm từ 1): 5 s × 2^(attempts-1), tối đa 5 phút.

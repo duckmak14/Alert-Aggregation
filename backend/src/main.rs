@@ -7,6 +7,7 @@ mod db;
 mod error;
 mod escalation;
 mod groups;
+mod incidents;
 mod matchers;
 mod messenger;
 mod metrics;

@@ -30,6 +30,11 @@ export function useNavData() {
             icon: icon('solar:bell-bing-bold-duotone'),
           },
           {
+            title: 'Incidents',
+            path: paths.dashboard.incidents.root,
+            icon: icon('solar:danger-triangle-bold-duotone'),
+          },
+          {
             title: 'Lịch trực',
             path: paths.dashboard.oncall,
             icon: icon('solar:calendar-bold-duotone'),

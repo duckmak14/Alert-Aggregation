@@ -61,6 +61,14 @@ export const endpoints = {
     silence: (id: string) => `/api/alert-groups/${id}/silence`,
     unsilence: (id: string) => `/api/alert-groups/${id}/unsilence`,
   },
+  incidents: {
+    list: '/api/incidents',
+    details: (id: string) => `/api/incidents/${id}`,
+    updates: (id: string) => `/api/incidents/${id}/updates`,
+    notes: (id: string) => `/api/incidents/${id}/notes`,
+    groups: (id: string) => `/api/incidents/${id}/groups`,
+    group: (id: string, groupId: string) => `/api/incidents/${id}/groups/${groupId}`,
+  },
   silences: {
     list: '/api/silences',
     details: (integrationId: string, silenceId: string) => `/api/silences/${integrationId}/${silenceId}`,

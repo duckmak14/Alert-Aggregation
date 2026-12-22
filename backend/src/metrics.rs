@@ -72,6 +72,8 @@ pub struct Sample {
     pub direct_failed_24h: i64,
     /// (tên Integration, số silence đang hiệu lực, tuổi lần đồng bộ thành công gần nhất giây): Integration có URL.
     pub silences: Vec<(String, i64, Option<f64>)>,
+    /// Incident (L3) chưa Resolved theo mức SEV.
+    pub incidents_open: Vec<(String, i64)>,
 }
 
 /// Giá trị label theo cú pháp text của Prometheus: thoát `\`, `"` và xuống dòng.
@@ -209,6 +211,17 @@ pub fn render(s: &Sample) -> String {
         "Tuổi lần đồng bộ silence thành công gần nhất của Integration (cảnh báo khi lớn hơn vài phút).",
         &ages,
     );
+    let incidents: Vec<(String, String)> = s
+        .incidents_open
+        .iter()
+        .map(|(severity, count)| (format!("{{severity=\"{}\"}}", label(severity)), count.to_string()))
+        .collect();
+    metric(
+        "alert_api_incidents_open",
+        "gauge",
+        "Incident chưa Resolved theo mức SEV.",
+        &incidents,
+    );
     out
 }
 
@@ -264,6 +277,11 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
     )
     .fetch_all(pool)
     .await?;
+    let incidents_open: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT severity, count(*) FROM incidents WHERE status <> 'resolved' GROUP BY severity ORDER BY severity",
+    )
+    .fetch_all(pool)
+    .await?;
 
     let body = render(&Sample {
         worker_last_run: WORKER_LAST_RUN.load(Ordering::Relaxed),
@@ -282,6 +300,7 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
         direct_pending,
         direct_failed_24h,
         silences,
+        incidents_open,
     });
     Ok((
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
@@ -303,6 +322,7 @@ mod tests {
             open_groups: vec![("firing".into(), 4)],
             heartbeats: vec![("k8s \"a\"\\b".into(), 61.2)],
             silences: vec![("am".into(), 2, Some(30.4)), ("new".into(), 0, None)],
+            incidents_open: vec![("sev2".into(), 1)],
             ..Sample::default()
         });
         // Vòng dispatch chưa chạy (Telegram tắt): không có dòng nào.
@@ -313,12 +333,13 @@ mod tests {
         assert!(text.contains("alert_api_open_groups{status=\"firing\"} 4\n"));
         assert!(text.contains("alert_api_integration_heartbeat_age_seconds{integration=\"k8s \\\"a\\\"\\\\b\"} 61\n"));
         // Mỗi metric có đủ HELP và TYPE, kể cả khi không có dòng giá trị.
-        assert_eq!(text.matches("# TYPE ").count(), 15);
-        assert_eq!(text.matches("# HELP ").count(), 15);
+        assert_eq!(text.matches("# TYPE ").count(), 16);
+        assert_eq!(text.matches("# HELP ").count(), 16);
         assert!(text.contains("alert_api_silences_active{integration=\"am\"} 2\n"));
         assert!(text.contains("alert_api_silence_sync_age_seconds{integration=\"am\"} 30\n"));
         assert!(!text.contains("alert_api_silence_sync_age_seconds{integration=\"new\"}"));
         assert!(text.contains("alert_api_direct_messages{status=\"failed\"} 0\n"));
         assert!(text.contains("alert_api_storms_active 0\n"));
+        assert!(text.contains("alert_api_incidents_open{severity=\"sev2\"} 1\n"));
     }
 }

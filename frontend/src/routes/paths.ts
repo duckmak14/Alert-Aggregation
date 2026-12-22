@@ -22,6 +22,10 @@ export const paths = {
       root: `${ROOTS.DASHBOARD}/alerts`,
       details: (id: string) => `${ROOTS.DASHBOARD}/alerts/${id}`,
     },
+    incidents: {
+      root: `${ROOTS.DASHBOARD}/incidents`,
+      details: (id: string) => `${ROOTS.DASHBOARD}/incidents/${id}`,
+    },
     integrations: `${ROOTS.DASHBOARD}/integrations`,
     routes: `${ROOTS.DASHBOARD}/routes`,
     snapshots: `${ROOTS.DASHBOARD}/snapshots`,

@@ -6,6 +6,7 @@
 //! - [`storm`]: nhiều nhóm mới trong thời gian ngắn trên một Destination → một tin tóm tắt bão thay cho tin gốc riêng.
 pub mod actions;
 pub mod dispatch;
+pub mod incident;
 pub mod poll;
 pub mod render;
 pub mod storm;
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 pub const CHANNEL: &str = "messenger";
 
-async fn notify(conn: &mut PgConnection) -> sqlx::Result<()> {
+pub(crate) async fn notify(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_notify($1, '')")
         .bind(CHANNEL)
         .execute(conn)
@@ -137,6 +138,17 @@ pub async fn release_destination(conn: &mut PgConnection, destination_id: Uuid) 
            blocked = FALSE, attempts = 0, next_attempt_at = now() \
          FROM destinations d \
          WHERE d.id = $1 AND s.destination_id = d.id AND NOT s.finished AND (s.blocked OR s.message_id IS NULL)",
+    )
+    .bind(destination_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE incident_messages m SET \
+           chat_id = CASE WHEN m.message_id IS NULL THEN d.chat_id ELSE m.chat_id END, \
+           message_thread_id = CASE WHEN m.message_id IS NULL THEN d.message_thread_id ELSE m.message_thread_id END, \
+           blocked = FALSE, attempts = 0, next_attempt_at = now(), updated_at = now() \
+         FROM destinations d \
+         WHERE d.id = $1 AND m.destination_id = d.id AND (m.blocked OR m.message_id IS NULL)",
     )
     .bind(destination_id)
     .execute(&mut *conn)

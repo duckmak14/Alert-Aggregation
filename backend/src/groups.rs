@@ -765,18 +765,22 @@ async fn ack_timeouts(conn: &mut PgConnection) -> sqlx::Result<()> {
 
 /// Nhóm Firing chưa ai nhận: nhắc lại (loud) mỗi `routes.reminder_minutes`, tối đa `MAX_REMINDERS` lần cho mỗi lần Firing.
 /// Chu kỳ bắt đầu ở lần quét đầu tiên thấy nhóm Firing (trễ tối đa một chu kỳ quét) và đặt lại khi nhóm rời Firing.
-/// Route có Escalation policy thì không nhắc (escalation thay cho Reminder).
+/// Route có Escalation policy thì không nhắc (escalation thay cho Reminder). Nhóm thuộc Incident chưa Resolved (L3) cũng
+/// không nhắc: đã có người chỉ huy.
 async fn reminders(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE alert_groups SET next_reminder_at = NULL, reminders_sent = 0 \
-         WHERE status <> 'firing' AND (next_reminder_at IS NOT NULL OR reminders_sent > 0)",
+        "UPDATE alert_groups g SET next_reminder_at = NULL, reminders_sent = 0 \
+         WHERE (g.status <> 'firing' \
+             OR EXISTS (SELECT 1 FROM incidents i WHERE i.id = g.incident_id AND i.status <> 'resolved')) \
+           AND (g.next_reminder_at IS NOT NULL OR g.reminders_sent > 0)",
     )
     .execute(&mut *conn)
     .await?;
     sqlx::query(
         "UPDATE alert_groups g SET next_reminder_at = now() + make_interval(mins => r.reminder_minutes) \
          FROM routes r WHERE r.id = g.route_id AND r.reminder_minutes IS NOT NULL AND r.escalation_policy_id IS NULL \
-           AND g.status = 'firing' AND g.next_reminder_at IS NULL AND g.reminders_sent = 0",
+           AND g.status = 'firing' AND g.next_reminder_at IS NULL AND g.reminders_sent = 0 \
+           AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = g.incident_id AND i.status <> 'resolved')",
     )
     .execute(&mut *conn)
     .await?;

@@ -129,6 +129,12 @@ function describeEvent(kind: string, detail: Record<string, unknown>): string {
       return 'Silence bị gỡ trên Alertmanager, nhóm firing lại';
     case 'unresolved':
       return 'Mở lại nhóm đã resolve tay';
+    case 'incident_attached':
+      return `Gắn vào INC-${detail.incidentNumber}${detail.incidentTitle ? `: ${detail.incidentTitle}` : ''}`;
+    case 'incident_detached':
+      return detail.movedTo
+        ? `Chuyển từ INC-${detail.incidentNumber} sang INC-${detail.movedTo}`
+        : `Gỡ khỏi INC-${detail.incidentNumber}`;
     case 'note':
       return String(detail.text ?? '');
     default:

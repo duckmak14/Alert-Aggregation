@@ -86,11 +86,14 @@ async fn timeline(conn: &mut PgConnection, group_id: Uuid, kind: &str, detail: V
 
 /// Một vòng escalation trong `sweep` (đang giữ `groups::lock`).
 pub async fn run(conn: &mut PgConnection) -> sqlx::Result<()> {
-    // Nhóm rời Firing hoặc Route bỏ policy: xoá tiến độ. Quay lại Firing sau đó thì chạy lại từ bước 1.
+    // Nhóm rời Firing, Route bỏ policy, hoặc nhóm thuộc Incident chưa Resolved (L3): xoá tiến độ. Quay lại Firing, gỡ
+    // khỏi Incident hoặc Incident Resolved sau đó thì chạy lại từ bước 1.
     sqlx::query(
         "UPDATE alert_groups g SET escalation_step = NULL, escalation_round = NULL, next_escalation_at = NULL \
          WHERE g.escalation_step IS NOT NULL \
-           AND (g.status <> 'firing' OR NOT EXISTS ( \
+           AND (g.status <> 'firing' \
+             OR EXISTS (SELECT 1 FROM incidents i WHERE i.id = g.incident_id AND i.status <> 'resolved') \
+             OR NOT EXISTS ( \
              SELECT 1 FROM routes r WHERE r.id = g.route_id AND r.escalation_policy_id IS NOT NULL))",
     )
     .execute(&mut *conn)
@@ -98,7 +101,8 @@ pub async fn run(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE alert_groups g SET escalation_step = 0, escalation_round = 0, next_escalation_at = now() \
          FROM routes r WHERE r.id = g.route_id AND r.escalation_policy_id IS NOT NULL \
-           AND g.status = 'firing' AND g.escalation_step IS NULL",
+           AND g.status = 'firing' AND g.escalation_step IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = g.incident_id AND i.status <> 'resolved')",
     )
     .execute(&mut *conn)
     .await?;

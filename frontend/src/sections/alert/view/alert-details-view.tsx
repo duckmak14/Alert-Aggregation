@@ -19,6 +19,8 @@ import CardHeader from '@mui/material/CardHeader';
 import Typography from '@mui/material/Typography';
 
 import { paths } from 'src/routes/paths';
+import { useRouter } from 'src/routes/hooks';
+import { RouterLink } from 'src/routes/components';
 
 import { fToNow, fDateTime } from 'src/utils/format-time';
 
@@ -31,6 +33,9 @@ import { useSnackbar } from 'src/components/snackbar';
 import EmptyContent from 'src/components/empty-content';
 import { useSettingsContext } from 'src/components/settings';
 import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
+
+import { DeclareIncidentDialog, AttachToIncidentDialog } from 'src/sections/incident/incident-dialogs';
+import { suggestedSeverity, IncidentStatusLabel, IncidentSeverityLabel } from 'src/sections/incident/labels';
 
 import type { Alert, GroupCommand, GroupMessage } from 'src/types/alerting';
 
@@ -71,6 +76,9 @@ export function AlertDetailsView({ id }: { id: string }) {
   const [snoozeAnchor, setSnoozeAnchor] = useState<HTMLElement | null>(null);
   const [note, setNote] = useState('');
   const [silenceOpen, setSilenceOpen] = useState(false);
+  const [declareOpen, setDeclareOpen] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const router = useRouter();
 
   const unsilence = async () => {
     setBusy('unsilence');
@@ -194,6 +202,20 @@ export function AlertDetailsView({ id }: { id: string }) {
                 </>
               )}
             </Typography>
+            {group.incident && (
+              <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Typography variant="body2">Thuộc</Typography>
+                <Link
+                  component={RouterLink}
+                  href={paths.dashboard.incidents.details(group.incident.id)}
+                  variant="subtitle2"
+                >
+                  INC-{group.incident.number} {group.incident.title}
+                </Link>
+                <IncidentSeverityLabel severity={group.incident.severity} />
+                <IncidentStatusLabel status={group.incident.status} />
+              </Stack>
+            )}
             <Stack direction="row" spacing={0.5} useFlexGap sx={{
               flexWrap: "wrap"
             }}>
@@ -254,6 +276,28 @@ export function AlertDetailsView({ id }: { id: string }) {
             {group.status === 'snoozed' && group.silences.length === 0 && action('unsnooze', 'Bỏ snooze', 'solar:alarm-bold')}
             {open && action('resolve', 'Resolve', 'solar:check-circle-bold')}
             {!open && group.resolvedBy === 'user' && action('unresolve', 'Mở lại', 'solar:restart-bold')}
+            {(!group.incident || group.incident.status === 'resolved') && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="error"
+                disabled={!!busy}
+                startIcon={<Iconify icon="solar:danger-triangle-bold" />}
+                onClick={() => setDeclareOpen(true)}
+              >
+                Khai báo Incident
+              </Button>
+            )}
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!!busy}
+              startIcon={<Iconify icon="solar:link-bold" />}
+              onClick={() => setAttachOpen(true)}
+            >
+              {group.incident ? 'Chuyển Incident…' : 'Gắn vào Incident…'}
+            </Button>
           </Stack>
         </Stack>
       </Card>
@@ -277,6 +321,22 @@ export function AlertDetailsView({ id }: { id: string }) {
         groupId={id}
         groupKey={group.groupKey}
         onClose={() => setSilenceOpen(false)}
+        onDone={() => mutate()}
+      />
+
+      <DeclareIncidentDialog
+        open={declareOpen}
+        group={{ id, number: group.number, title: group.title, suggested: suggestedSeverity(group.severity) }}
+        onClose={() => setDeclareOpen(false)}
+        onDone={(incident) => router.push(paths.dashboard.incidents.details(incident.id))}
+      />
+
+      <AttachToIncidentDialog
+        open={attachOpen}
+        groupId={id}
+        groupNumber={group.number}
+        currentIncidentId={group.incident?.id ?? null}
+        onClose={() => setAttachOpen(false)}
         onDone={() => mutate()}
       />
 
