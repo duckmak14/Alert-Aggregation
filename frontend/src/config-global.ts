@@ -14,6 +14,11 @@ export const CONFIG = {
     skip: process.env.NEXT_PUBLIC_AUTH_SKIP === 'true',
     redirectPath: paths.dashboard.root,
   },
+  /**
+   * `false`: ẩn tab Lịch trực, ô và cột Lịch trực ở Routes (menu thành "Escalation"). Chỉ ẩn trên web: dữ liệu và API
+   * lịch trực giữ nguyên, Route đã gắn lịch vẫn giữ khi lưu.
+   */
+  showOncallSchedules: false,
 };
 
 export const HOST_API = CONFIG.serverUrl;
