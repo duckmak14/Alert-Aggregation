@@ -1,5 +1,7 @@
 //! Destination (nơi nhận tin Telegram): GET/POST /api/destinations, PATCH/DELETE /api/destinations/{id},
-//! POST /api/destinations/{id}/test. Xem được khi đăng nhập; thêm / sửa / xoá / gửi thử cần Admin.
+//! POST /api/destinations/{id}/test. Xem được khi đăng nhập; thêm / sửa / xoá / gửi thử cần Admin. `minSeverity`: nhóm
+//! dưới mức này không có tin gốc trên Destination (xem `messenger::mark_dirty`).
+use crate::alertmanager::severity_rank;
 use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
@@ -35,6 +37,12 @@ pub struct DestinationDto {
     storm_window_minutes: i32,
     /// Bão đang diễn ra: `{ id, startedAt, groupCount }`.
     active_storm: Option<DbJson<Value>>,
+    /// Mức tối thiểu để nhóm có tin gốc: `info` (tất cả) | `warning` | `critical`.
+    min_severity: String,
+    /// Chỉ có trong trả lời PATCH: số nhóm đang mở được gửi bù tin gốc vì vừa hạ `minSeverity`.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attached_groups: Option<u64>,
 }
 
 const SELECT_DESTINATION: &str = "SELECT d.id, d.name, d.chat_id, d.message_thread_id, d.enabled, d.created_at, \
@@ -46,7 +54,8 @@ const SELECT_DESTINATION: &str = "SELECT d.id, d.name, d.chat_id, d.message_thre
      d.storm_threshold, d.storm_window_minutes, \
      (SELECT json_build_object('id', s.id, 'startedAt', s.started_at, \
                'groupCount', (SELECT COUNT(*) FROM group_messages m WHERE m.storm_id = s.id)) \
-      FROM storms s WHERE s.destination_id = d.id AND s.ended_at IS NULL) AS active_storm \
+      FROM storms s WHERE s.destination_id = d.id AND s.ended_at IS NULL) AS active_storm, \
+     d.min_severity \
      FROM destinations d";
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 
@@ -59,7 +68,7 @@ async fn fetch_one(conn: &mut PgConnection, id: Uuid) -> AppResult<DestinationDt
 }
 
 /// Trường tính toán: không phải thay đổi của người dùng.
-const AUDIT_IGNORED: [&str; 3] = ["routes", "blockedMessages", "activeStorm"];
+const AUDIT_IGNORED: [&str; 4] = ["routes", "blockedMessages", "activeStorm", "attachedGroups"];
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<DestinationDto>>> {
     let items = sqlx::query_as(AssertSqlSafe(format!("{SELECT_DESTINATION} ORDER BY d.name")))
@@ -87,6 +96,7 @@ pub struct DestinationInput {
     enabled: Option<bool>,
     storm_threshold: Option<i32>,
     storm_window_minutes: Option<i32>,
+    min_severity: Option<String>,
 }
 
 fn validate_name(name: &str) -> AppResult<()> {
@@ -104,6 +114,15 @@ fn validate_storm(threshold: i32, window: i32) -> AppResult<(i32, i32)> {
         return Err(AppError::BadRequest("Cửa sổ đếm bão từ 1 đến 60 phút.".to_owned()));
     }
     Ok((threshold, window))
+}
+
+fn validate_min_severity(level: String) -> AppResult<String> {
+    match level.as_str() {
+        "info" | "warning" | "critical" => Ok(level),
+        _ => Err(AppError::BadRequest(
+            "Mức tối thiểu là info, warning hoặc critical.".to_owned(),
+        )),
+    }
 }
 
 fn validate_thread(thread: Option<i64>) -> AppResult<Option<i64>> {
@@ -132,11 +151,13 @@ pub async fn create(
         body.storm_threshold.unwrap_or(DEFAULT_STORM_THRESHOLD),
         body.storm_window_minutes.unwrap_or(DEFAULT_STORM_WINDOW_MINUTES),
     )?;
+    let min_severity = validate_min_severity(body.min_severity.unwrap_or_else(|| "info".to_owned()))?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "INSERT INTO destinations (id, name, chat_id, message_thread_id, enabled, storm_threshold, storm_window_minutes) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO destinations (id, name, chat_id, message_thread_id, enabled, storm_threshold, storm_window_minutes, \
+           min_severity) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(&name)
@@ -145,6 +166,7 @@ pub async fn create(
     .bind(body.enabled.unwrap_or(true))
     .bind(threshold)
     .bind(window)
+    .bind(&min_severity)
     .execute(&mut *tx)
     .await?;
     let destination = fetch_one(&mut tx, id).await?;
@@ -179,10 +201,12 @@ pub async fn update(
         body.storm_threshold.unwrap_or(current.storm_threshold),
         body.storm_window_minutes.unwrap_or(current.storm_window_minutes),
     )?;
+    let min_severity = validate_min_severity(body.min_severity.unwrap_or_else(|| current.min_severity.clone()))?;
+    let lowered = severity_rank(&min_severity) < severity_rank(&current.min_severity);
 
     sqlx::query(
         "UPDATE destinations SET name = $2, chat_id = $3, message_thread_id = $4, enabled = $5, storm_threshold = $6, \
-           storm_window_minutes = $7, updated_at = now() \
+           storm_window_minutes = $7, min_severity = $8, updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
@@ -192,6 +216,7 @@ pub async fn update(
     .bind(body.enabled.unwrap_or(current.enabled))
     .bind(threshold)
     .bind(window)
+    .bind(&min_severity)
     .execute(&mut *tx)
     .await?;
     if target_changed {
@@ -200,7 +225,13 @@ pub async fn update(
         messenger::storm::end_for_destination(&mut tx, id).await?;
         messenger::release_destination(&mut tx, id).await?;
     }
-    let after = fetch_one(&mut tx, id).await?;
+    // Hạ ngưỡng: nhóm đang mở nay đủ mức được gửi bù tin gốc. Nâng ngưỡng: tin đã có giữ nguyên.
+    let attached = if lowered {
+        Some(messenger::attach_destination_groups(&mut tx, id).await?)
+    } else {
+        None
+    };
+    let mut after = fetch_one(&mut tx, id).await?;
     let entry = Entry::user(&user, "destination.update", "destination", id, &after.name).changes(audit::diff(
         Some(&before),
         Some(&audit::json_of(&after)),
@@ -208,6 +239,7 @@ pub async fn update(
     ));
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
+    after.attached_groups = attached;
     Ok(Json(after))
 }
 

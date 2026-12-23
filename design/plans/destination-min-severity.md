@@ -2,7 +2,7 @@
 
 Nhánh code dự kiến `feat/destination-min-severity` (cắt từ `main` khi duyệt). Mức **Lớn**: có migration và đổi quy tắc gửi tin
 Telegram (mục 3 `CLAUDE.md`: phải sửa `design/L1.md` cùng lúc). **Chưa code cho tới khi duyệt.**
-Trạng thái: **chờ duyệt**.
+Trạng thái: **đã duyệt "dùng mặc định" 23/12/2026**.
 
 ## 1. Mục tiêu và phạm vi
 
@@ -110,3 +110,12 @@ Không xoá / đổi kiểu cột. Destination đang có nhận `info` → hành
 7. Tin Incident: **không lọc** — hay lọc theo SEV tương ứng?
 8. PATCH trả `attachedGroups` và web báo số nhóm gửi bù: **có**.
 9. Mặc định cho Destination mới tạo: **`info`** (như cũ) — hay `warning`?
+
+## Ghi chú khi code (23/12/2026)
+
+- Nhóm mới trước đây luôn được tạo với mức `warning` rồi mới tính lại theo alert, nên sự kiện `created` tạo tin gốc trước khi
+  biết mức thật. Nay nhóm tạo từ alert `info` mang mức `info` ngay (reopen bởi alert `info` cũng vậy). Alert mức khác giữ cách
+  cũ (`warning` → `severity_raised` khi là `critical`) nên timeline không đổi.
+- Web: mức gửi hiện thành nhãn cạnh tên Destination (chỉ khi khác "Tất cả") thay cho cột riêng, để bảng vừa khổ 1280 px.
+- Không cần sửa dispatcher: tin gốc gửi lần đầu đã bỏ qua các sự kiện có trước nó, nên nhóm tăng mức không bị reply
+  `severity_raised` hay Escalation cũ.

@@ -403,6 +403,10 @@ async fn route_alert(
 ) -> anyhow::Result<Uuid> {
     let route = matchers::select(routes, labels).context("không có Route nào khớp (thiếu Route mặc định?)")?;
     let key = route.group_key(labels);
+    // Sự kiện tạo / reopen quyết định có tạo tin gốc không (`min_severity` của Destination) trước khi `refresh_group`
+    // tính lại mức: alert `info` thì nhóm mang mức `info` ngay từ đầu. Mức khác giữ cách cũ (mặc định `warning`, tăng
+    // lên `critical` qua `severity_raised`) để timeline không đổi.
+    let starts_info = severity_level(labels.get("severity").map(String::as_str)) == "info";
 
     let open: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM alert_groups WHERE route_id = $1 AND group_key_hash = $2 AND status <> 'resolved'",
@@ -443,11 +447,13 @@ async fn route_alert(
                 "UPDATE alert_groups SET status = $2, owner_id = CASE WHEN $2 = 'acknowledged' THEN owner_id END, \
                    acked_at = CASE WHEN $2 = 'acknowledged' THEN now() END, \
                    resolved_by = NULL, resolved_at = NULL, status_before_resolve = NULL, snoozed_until = NULL, \
-                   reopen_count = reopen_count + 1, updated_at = now() \
+                   reopen_count = reopen_count + 1, updated_at = now(), \
+                   severity = CASE WHEN $3 THEN 'info' ELSE severity END \
                  WHERE id = $1",
             )
             .bind(g.id)
             .bind(if acked { "acknowledged" } else { "firing" })
+            .bind(starts_info)
             .execute(&mut *conn)
             .await?;
             timeline(
@@ -466,8 +472,8 @@ async fn route_alert(
                 .fetch_one(&mut *conn)
                 .await?;
             sqlx::query(
-                "INSERT INTO alert_groups (id, number, route_id, group_key, group_key_hash, title, status) \
-                 VALUES ($1, $2, $3, $4, $5, $6, 'firing')",
+                "INSERT INTO alert_groups (id, number, route_id, group_key, group_key_hash, title, status, severity) \
+                 VALUES ($1, $2, $3, $4, $5, $6, 'firing', CASE WHEN $7 THEN 'info' ELSE 'warning' END)",
             )
             .bind(gid)
             .bind(number)
@@ -475,6 +481,7 @@ async fn route_alert(
             .bind(DbJson(&key.values))
             .bind(&key.hash)
             .bind(route.title(&key, alertname))
+            .bind(starts_info)
             .execute(&mut *conn)
             .await?;
             timeline(

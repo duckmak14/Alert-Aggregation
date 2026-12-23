@@ -10,6 +10,7 @@ import type {
   ApiToken,
   Snapshot,
   Incident,
+  Severity,
   TotpSetup,
   UserAdmin,
   UserOption,
@@ -405,6 +406,7 @@ export type DestinationInput = {
   enabled: boolean;
   stormThreshold: number;
   stormWindowMinutes: number;
+  minSeverity: Severity;
 };
 
 export async function saveDestination(id: string | null, input: Partial<DestinationInput>) {

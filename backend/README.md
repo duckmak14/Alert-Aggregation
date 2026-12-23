@@ -54,8 +54,8 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
 | POST | `/api/snapshots/{id}/replay` | Admin, xử lý lại |
-| GET / POST | `/api/destinations` | GET khi đăng nhập; POST (Admin) `{ name, chatId, messageThreadId?, enabled?, stormThreshold?, stormWindowMinutes? }`; trả thêm `activeStorm` |
-| PATCH / DELETE | `/api/destinations/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
+| GET / POST | `/api/destinations` | GET khi đăng nhập; POST (Admin) `{ name, chatId, messageThreadId?, enabled?, stormThreshold?, stormWindowMinutes?, minSeverity? }` (`minSeverity`: `info` mặc định \| `warning` \| `critical` — nhóm thấp hơn không có tin gốc); trả thêm `activeStorm` |
+| PATCH / DELETE | `/api/destinations/{id}` | Admin; PATCH hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`; DELETE trả 409 khi Route còn dùng |
 | POST | `/api/destinations/{id}/test` | Admin, gửi tin thử ngay (cần `Telegram__BotToken`), thành công thì mở lại tin bị chặn |
 | GET / POST | `/api/oncall/schedules` | GET khi đăng nhập (kèm `current`, `next`, `members`, `routes`); POST (Admin) `{ name, memberIds, shiftDays?, handoffTime?, startDate? }` |
 | PATCH / DELETE | `/api/oncall/schedules/{id}` | Admin; DELETE trả 409 khi Route còn dùng |

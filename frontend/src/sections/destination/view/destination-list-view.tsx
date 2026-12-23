@@ -8,6 +8,7 @@ import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import Switch from '@mui/material/Switch';
 import Tooltip from '@mui/material/Tooltip';
+import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Container from '@mui/material/Container';
 import IconButton from '@mui/material/IconButton';
@@ -38,7 +39,7 @@ import { ConfirmDialog } from 'src/components/custom-dialog';
 import { useSettingsContext } from 'src/components/settings';
 import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
-import type { Destination } from 'src/types/alerting';
+import type { Severity, Destination } from 'src/types/alerting';
 
 // ----------------------------------------------------------------------
 
@@ -49,6 +50,13 @@ type FormState = {
   enabled: boolean;
   stormThreshold: string;
   stormWindowMinutes: string;
+  minSeverity: Severity;
+};
+
+const MIN_SEVERITY: Record<Severity, string> = {
+  info: 'Tất cả',
+  warning: 'Warning trở lên',
+  critical: 'Chỉ Critical',
 };
 
 const EMPTY: FormState = {
@@ -58,6 +66,7 @@ const EMPTY: FormState = {
   enabled: true,
   stormThreshold: '10',
   stormWindowMinutes: '5',
+  minSeverity: 'info',
 };
 
 const isInteger = (value: string) => /^-?\d+$/.test(value.trim());
@@ -90,6 +99,7 @@ export function DestinationListView() {
             enabled: row.enabled,
             stormThreshold: String(row.stormThreshold),
             stormWindowMinutes: String(row.stormWindowMinutes),
+            minSeverity: row.minSeverity,
           }
     );
   };
@@ -105,14 +115,18 @@ export function DestinationListView() {
     if (!editing) return;
     setSaving(true);
     try {
-      await saveDestination(editing === 'new' ? null : editing.id, {
+      const saved = await saveDestination(editing === 'new' ? null : editing.id, {
         name: form.name.trim(),
         chatId: Number(form.chatId),
         messageThreadId: form.messageThreadId.trim() === '' ? null : Number(form.messageThreadId),
         enabled: form.enabled,
         stormThreshold: Number(form.stormThreshold),
         stormWindowMinutes: Number(form.stormWindowMinutes),
+        minSeverity: form.minSeverity,
       });
+      if (saved.attachedGroups) {
+        enqueueSnackbar(`Đã gửi bù tin cho ${saved.attachedGroups} nhóm đang mở.`);
+      }
       setEditing(null);
       mutate();
     } catch (e) {
@@ -139,13 +153,19 @@ export function DestinationListView() {
     {
       field: 'name',
       headerName: 'Destination',
-      width: 190,
+      width: 220,
       renderCell: ({ row }) => (
-        <Stack direction="row" spacing={1} sx={{
-          alignItems: "center"
+        <Stack direction="row" useFlexGap spacing={0.5} sx={{
+          alignItems: "center",
+          flexWrap: "wrap"
         }}>
           <span>{row.name}</span>
           {!row.enabled && <Label>tắt</Label>}
+          {row.minSeverity !== 'info' && (
+            <Tooltip title="Nhóm có mức thấp hơn không có tin ở Destination này">
+              <Label color={row.minSeverity === 'critical' ? 'error' : 'warning'}>{MIN_SEVERITY[row.minSeverity]}</Label>
+            </Tooltip>
+          )}
           {row.activeStorm && (
             <Tooltip title={`Từ ${fDateTime(row.activeStorm.startedAt, 'dd/MM HH:mm')} · ${row.activeStorm.groupCount} nhóm trong tin tóm tắt`}>
               <Label color="warning">Đang bão</Label>
@@ -275,6 +295,19 @@ export function DestinationListView() {
               control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}
               label="Bật (tắt: nhóm mới không gửi tới đây, tin đã có vẫn được cập nhật)"
             />
+            <TextField
+              select
+              label="Mức gửi tối thiểu"
+              value={form.minSeverity}
+              onChange={(e) => setForm({ ...form, minSeverity: e.target.value as Severity })}
+              helperText="Nhóm thấp hơn mức này không có tin ở đây (vẫn có trên web, Escalation vẫn chạy). Nhóm tăng mức sau đó sẽ có tin; tin đã gửi được cập nhật tới khi xử lý xong."
+            >
+              {(Object.keys(MIN_SEVERITY) as Severity[]).map((level) => (
+                <MenuItem key={level} value={level}>
+                  {MIN_SEVERITY[level]}
+                </MenuItem>
+              ))}
+            </TextField>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <TextField
                 fullWidth
