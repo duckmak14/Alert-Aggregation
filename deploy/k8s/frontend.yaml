@@ -31,7 +31,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: alert-web
-          image: docker.io/library/alert-web:0.1.0-3b0a1b3
+          image: docker.io/library/alert-web:0.1.0-b8edb7a
           imagePullPolicy: Never
           ports:
             - name: http
