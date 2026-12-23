@@ -343,8 +343,8 @@ export type RouteInput = {
   groupBy: string[];
   reopenWindowMinutes: number;
   enabled: boolean;
-  /** `null` = không gửi Telegram. */
-  destinationId: string | null;
+  /** `[]` = không gửi Telegram. Tối đa 5, theo thứ tự. */
+  destinationIds: string[];
   /** `null` = tắt. */
   ackTimeoutMinutes: number | null;
   /** `null` = tắt. */

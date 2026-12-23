@@ -196,7 +196,12 @@ export type Route = {
   createdAt: string;
   updatedAt: string;
   openGroups: number;
-  destinationId: string | null;
+  /** Destination nhận tin, theo thứ tự (tối đa 5); đầu tiên = mặc định khi khai báo Incident từ web. */
+  destinationIds: string[];
+  /** Tên các Destination, cùng thứ tự. */
+  destinations: string[];
+  /** Chỉ có trong trả lời PATCH khi vừa thêm Destination: số nhóm đang mở được gửi bù tin gốc. */
+  attachedGroups?: number;
   /** `null` = tắt. */
   ackTimeoutMinutes: number | null;
   /** `null` = tắt. */

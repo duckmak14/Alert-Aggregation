@@ -1,4 +1,5 @@
-//! Route: GET/POST /api/routes, PATCH/DELETE /api/routes/{id}, POST /api/routes/test.
+//! Route: GET/POST /api/routes, PATCH/DELETE /api/routes/{id}, POST /api/routes/test. Mỗi Route gửi tới tối đa 5
+//! Destination (`destinationIds`, bảng `route_destinations`).
 //! Route đầu tiên khớp (theo `position`) thắng; Route mặc định luôn đứng cuối, không có matcher, không xoá được.
 use crate::alertmanager::{severity_level, Labels};
 use crate::audit::{self, Entry};
@@ -32,18 +33,32 @@ pub struct RouteDto {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     open_groups: i64,
-    destination_id: Option<Uuid>,
+    /// Destination nhận tin, theo thứ tự (đầu tiên = mặc định khi khai báo Incident từ web).
+    destination_ids: Vec<Uuid>,
+    /// Tên các Destination, cùng thứ tự — Audit log ghi trường này thay cho id.
+    destinations: Vec<String>,
     ack_timeout_minutes: Option<i32>,
     reminder_minutes: Option<i32>,
     /// Lịch trực của Route: tin gốc nhóm đang mở hiện người đang trực.
     oncall_schedule_id: Option<Uuid>,
     /// Escalation policy của Route (L2): có thì không chạy Reminder.
     escalation_policy_id: Option<Uuid>,
+    /// Chỉ có trong trả lời PATCH khi vừa thêm Destination: số nhóm đang mở được gửi bù tin gốc.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attached_groups: Option<u64>,
 }
+
+/// Số Destination tối đa cho một Route.
+const MAX_DESTINATIONS: usize = 5;
 
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
-     r.is_default, r.enabled, r.created_at, r.updated_at, r.destination_id, r.ack_timeout_minutes, r.reminder_minutes, \
+     r.is_default, r.enabled, r.created_at, r.updated_at, r.ack_timeout_minutes, r.reminder_minutes, \
+     COALESCE((SELECT array_agg(rd.destination_id ORDER BY rd.position) FROM route_destinations rd \
+               WHERE rd.route_id = r.id), '{}') AS destination_ids, \
+     COALESCE((SELECT array_agg(d.name ORDER BY rd.position) FROM route_destinations rd \
+               JOIN destinations d ON d.id = rd.destination_id WHERE rd.route_id = r.id), '{}') AS destinations, \
      r.oncall_schedule_id, r.escalation_policy_id, (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
@@ -59,7 +74,7 @@ async fn fetch_one(conn: &mut PgConnection, id: Uuid, lock: bool) -> AppResult<R
 }
 
 /// Trường tính toán: không phải thay đổi của người dùng.
-const AUDIT_IGNORED: [&str; 1] = ["openGroups"];
+const AUDIT_IGNORED: [&str; 3] = ["openGroups", "destinationIds", "attachedGroups"];
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<RouteDto>>> {
     let items = sqlx::query_as(AssertSqlSafe(format!(
@@ -79,9 +94,11 @@ pub struct RouteInput {
     group_by: Option<Vec<String>>,
     reopen_window_minutes: Option<i32>,
     enabled: Option<bool>,
-    /// Không gửi = giữ nguyên; `null` = thôi gửi Telegram.
+    /// Không gửi = giữ nguyên; `[]` = thôi gửi Telegram. Thứ tự = thứ tự Destination.
+    destination_ids: Option<Vec<Uuid>>,
+    /// Trường cũ (một Destination): gửi mà không kèm `destinationIds` → 400, để client cũ biết phải đổi.
     #[serde(default, deserialize_with = "double_option")]
-    destination_id: Option<Option<Uuid>>,
+    destination_id: Option<Option<Value>>,
     /// Không gửi = giữ nguyên; `null` = tắt.
     #[serde(default, deserialize_with = "double_option")]
     ack_timeout_minutes: Option<Option<i32>>,
@@ -95,19 +112,77 @@ pub struct RouteInput {
     escalation_policy_id: Option<Option<Uuid>>,
 }
 
-async fn check_destination(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
-    let Some(id) = id else {
-        return Ok(());
-    };
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM destinations WHERE id = $1)")
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
-    if exists {
-        Ok(())
-    } else {
-        Err(AppError::BadRequest("Không tìm thấy Destination.".to_owned()))
+/// `destinationIds` của yêu cầu; chặn client cũ chỉ gửi `destinationId`.
+fn requested_destinations(ids: Option<Vec<Uuid>>, legacy: &Option<Option<Value>>) -> AppResult<Option<Vec<Uuid>>> {
+    if ids.is_none() && legacy.is_some() {
+        return Err(AppError::BadRequest(
+            "destinationId đã bỏ: dùng destinationIds (danh sách, tối đa 5).".to_owned(),
+        ));
     }
+    Ok(ids)
+}
+
+/// Destination đã có trong DB, để kiểm danh sách của Route.
+#[derive(FromRow)]
+struct DestinationTarget {
+    id: Uuid,
+    name: String,
+    chat_id: i64,
+    message_thread_id: Option<i64>,
+}
+
+/// Kiểm danh sách Destination của Route (hàm thuần): tối đa [`MAX_DESTINATIONS`], không trùng, đều tồn tại, không hai
+/// Destination cùng chat + topic (mỗi nhóm sẽ có hai tin giống nhau trong một chat).
+fn validate_destinations(ids: &[Uuid], found: &[DestinationTarget]) -> Result<(), String> {
+    if ids.len() > MAX_DESTINATIONS {
+        return Err(format!("Một Route gửi tới tối đa {MAX_DESTINATIONS} Destination."));
+    }
+    for (i, id) in ids.iter().enumerate() {
+        if ids[..i].contains(id) {
+            return Err("Danh sách Destination bị trùng.".to_owned());
+        }
+        if !found.iter().any(|d| d.id == *id) {
+            return Err("Không tìm thấy Destination.".to_owned());
+        }
+    }
+    for (i, a) in found.iter().enumerate() {
+        if let Some(b) = found[..i]
+            .iter()
+            .find(|b| b.chat_id == a.chat_id && b.message_thread_id == a.message_thread_id)
+        {
+            return Err(format!(
+                "Destination {} và {} cùng chat / topic: mỗi nhóm sẽ có hai tin giống nhau.",
+                b.name, a.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn check_destinations(conn: &mut PgConnection, ids: &[Uuid]) -> AppResult<()> {
+    let found: Vec<DestinationTarget> =
+        sqlx::query_as("SELECT id, name, chat_id, message_thread_id FROM destinations WHERE id = ANY($1)")
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+    validate_destinations(ids, &found).map_err(AppError::BadRequest)
+}
+
+/// Ghi lại danh sách Destination của Route theo thứ tự.
+async fn save_destinations(conn: &mut PgConnection, route_id: Uuid, ids: &[Uuid]) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM route_destinations WHERE route_id = $1")
+        .bind(route_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO route_destinations (route_id, destination_id, position) \
+         SELECT $1, d.id, d.pos - 1 FROM unnest($2::uuid[]) WITH ORDINALITY AS d (id, pos)",
+    )
+    .bind(route_id)
+    .bind(ids)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 async fn check_schedule(state: &AppState, id: Option<Uuid>) -> AppResult<()> {
@@ -198,18 +273,18 @@ pub async fn create(
             "Route cần ít nhất một matcher (Route mặc định đã bắt mọi alert).".to_owned(),
         ));
     }
-    let destination_id = body.destination_id.flatten();
-    check_destination(&state, destination_id).await?;
+    let destination_ids = requested_destinations(body.destination_ids, &body.destination_id)?.unwrap_or_default();
     let schedule_id = body.oncall_schedule_id.flatten();
     check_schedule(&state, schedule_id).await?;
     let policy_id = body.escalation_policy_id.flatten();
     check_policy(&state, policy_id).await?;
     let id = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
+    check_destinations(&mut tx, &destination_ids).await?;
     sqlx::query(
-        "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, destination_id, \
+        "INSERT INTO routes (id, name, position, matchers, group_by, reopen_window_minutes, enabled, \
            ack_timeout_minutes, reminder_minutes, oncall_schedule_id, escalation_policy_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(id)
     .bind(&name)
@@ -218,7 +293,6 @@ pub async fn create(
     .bind(&group_by)
     .bind(validate_window(body.reopen_window_minutes.unwrap_or(60))?)
     .bind(body.enabled.unwrap_or(true))
-    .bind(destination_id)
     .bind(validate_optional_minutes(
         body.ack_timeout_minutes.flatten(),
         "Ack timeout",
@@ -228,6 +302,8 @@ pub async fn create(
     .bind(policy_id)
     .execute(&mut *tx)
     .await?;
+    // Route mới chưa có nhóm nào: không cần gửi bù.
+    save_destinations(&mut tx, id, &destination_ids).await?;
     let route = fetch_one(&mut tx, id, false).await?;
     let entry = Entry::user(&user, "route.create", "route", id, &route.name).changes(audit::diff(
         None,
@@ -263,9 +339,11 @@ pub async fn update(
     if !current.is_default && matchers.is_empty() {
         return Err(AppError::BadRequest("Route cần ít nhất một matcher.".to_owned()));
     }
-    let destination_id = body.destination_id.unwrap_or(current.destination_id);
-    check_destination(&state, destination_id).await?;
-    let destination_changed = destination_id != current.destination_id;
+    let destination_ids = requested_destinations(body.destination_ids, &body.destination_id)?
+        .unwrap_or_else(|| current.destination_ids.clone());
+    check_destinations(&mut tx, &destination_ids).await?;
+    let destination_changed = destination_ids != current.destination_ids;
+    let destination_added = destination_ids.iter().any(|d| !current.destination_ids.contains(d));
     let schedule_id = body.oncall_schedule_id.unwrap_or(current.oncall_schedule_id);
     check_schedule(&state, schedule_id).await?;
     let schedule_changed = schedule_id != current.oncall_schedule_id;
@@ -273,15 +351,15 @@ pub async fn update(
     let policy_id = body.escalation_policy_id.unwrap_or(current.escalation_policy_id);
     check_policy(&state, policy_id).await?;
 
-    // Gán Destination tạo tin cho các nhóm đang mở: chạy dưới groups::lock như mọi đường ghi liên quan Alert Group.
+    // Thêm Destination tạo tin cho các nhóm đang mở: chạy dưới groups::lock như mọi đường ghi liên quan Alert Group.
     if destination_changed || schedule_changed {
         groups::lock(&mut tx).await?;
     }
     // Đổi Group key không gộp / tách các nhóm đang mở: chỉ áp dụng cho alert mới.
     sqlx::query(
         "UPDATE routes SET name = $2, position = $3, matchers = $4, group_by = $5, reopen_window_minutes = $6, \
-           enabled = $7, destination_id = $8, ack_timeout_minutes = $9, reminder_minutes = $10, \
-           oncall_schedule_id = $11, escalation_policy_id = $12, updated_at = now() \
+           enabled = $7, ack_timeout_minutes = $8, reminder_minutes = $9, \
+           oncall_schedule_id = $10, escalation_policy_id = $11, updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
@@ -293,7 +371,6 @@ pub async fn update(
         body.reopen_window_minutes.unwrap_or(current.reopen_window_minutes),
     )?)
     .bind(current.is_default || body.enabled.unwrap_or(current.enabled))
-    .bind(destination_id)
     .bind(validate_optional_minutes(
         body.ack_timeout_minutes.unwrap_or(current.ack_timeout_minutes),
         "Ack timeout",
@@ -306,16 +383,23 @@ pub async fn update(
     .bind(policy_id)
     .execute(&mut *tx)
     .await?;
-    if destination_changed && destination_id.is_some() {
-        // Tin đã có của nhóm cũ vẫn ở nơi cũ; chỉ nhóm đang mở chưa có tin được gửi bù tin gốc.
-        let attached = messenger::attach_open_groups(&mut tx, id).await?;
-        tracing::info!(route = %id, attached, "gán Destination cho Route");
+    if destination_changed {
+        save_destinations(&mut tx, id, &destination_ids).await?;
     }
+    // Bỏ Destination: tin đã gửi ở đó vẫn được cập nhật tới khi nhóm resolve. Thêm: nhóm đang mở chưa có tin ở
+    // Destination mới được gửi bù tin gốc.
+    let attached = if destination_added {
+        let attached = messenger::attach_open_groups(&mut tx, id).await?;
+        tracing::info!(route = %id, attached, "thêm Destination cho Route");
+        Some(attached)
+    } else {
+        None
+    };
     if schedule_changed {
         // Tin gốc nhóm đang mở thêm / bỏ / đổi dòng "Trực:".
         crate::oncall::mark_route_groups(&mut tx, id).await?;
     }
-    let after = fetch_one(&mut tx, id, false).await?;
+    let mut after = fetch_one(&mut tx, id, false).await?;
     let entry = Entry::user(&user, "route.update", "route", id, &after.name).changes(audit::diff(
         Some(&before),
         Some(&audit::json_of(&after)),
@@ -323,6 +407,7 @@ pub async fn update(
     ));
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
+    after.attached_groups = attached;
     Ok(Json(after))
 }
 
@@ -375,4 +460,43 @@ pub async fn test(
         "title": route.title(&key, alertname),
         "severity": severity_level(body.labels.get("severity").map(String::as_str)),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dest(n: u128, chat: i64, thread: Option<i64>) -> DestinationTarget {
+        DestinationTarget {
+            id: Uuid::from_u128(n),
+            name: format!("D{n}"),
+            chat_id: chat,
+            message_thread_id: thread,
+        }
+    }
+
+    #[test]
+    fn destinations_ok_and_empty() {
+        let found = [dest(1, -1, None), dest(2, -1, Some(5)), dest(3, -2, None)];
+        let ids: Vec<Uuid> = (1..=3).map(Uuid::from_u128).collect();
+        assert_eq!(validate_destinations(&ids, &found), Ok(()));
+        assert_eq!(validate_destinations(&[], &[]), Ok(()));
+    }
+
+    #[test]
+    fn destinations_rejected() {
+        let six: Vec<Uuid> = (1..=6).map(Uuid::from_u128).collect();
+        let found: Vec<DestinationTarget> = (1..=6).map(|n| dest(n, -(n as i64), None)).collect();
+        assert!(validate_destinations(&six, &found).unwrap_err().contains("tối đa 5"));
+        let dup = [Uuid::from_u128(1), Uuid::from_u128(1)];
+        assert!(validate_destinations(&dup, &found).unwrap_err().contains("trùng"));
+        let missing = [Uuid::from_u128(1), Uuid::from_u128(9)];
+        assert!(validate_destinations(&missing, &found)
+            .unwrap_err()
+            .contains("Không tìm thấy"));
+        // Cùng chat + topic → trùng; cùng chat khác topic → được.
+        let same = [dest(1, -1, Some(5)), dest(2, -1, Some(5))];
+        let ids = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        assert!(validate_destinations(&ids, &same).unwrap_err().contains("D1 và D2"));
+    }
 }

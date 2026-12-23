@@ -30,13 +30,14 @@ pub(crate) async fn notify(conn: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Đánh dấu tin của nhóm cần đối chiếu lại. Nhóm đang mở chưa có tin mà Route có Destination (đang bật) và mức nhóm đạt
-/// `min_severity` của Destination thì tạo tin — nhóm dưới ngưỡng tăng mức sau đó sẽ có tin ở lần gọi kế tiếp.
+/// Đánh dấu tin của nhóm cần đối chiếu lại, và tạo tin gốc cho từng Destination của Route (đang bật, mức nhóm đạt
+/// `min_severity`) mà nhóm đang mở chưa có tin ở đó — nhóm dưới ngưỡng tăng mức sau đó sẽ có tin ở lần gọi kế tiếp.
+/// Mỗi Destination có tin riêng; bão tính riêng từng Destination.
 /// `entry_id`: sự kiện timeline vừa ghi — tin mới tạo bắt đầu con trỏ reply từ đó (không reply cho chính sự kiện tạo ra nó).
 /// Gọi trong transaction đang giữ `groups::lock`.
 ///
-/// Nhóm trong bão (`storm_id`) không có tin gốc riêng: dòng của nó không bao giờ dirty, thay vào đó tin tóm tắt của bão
-/// được đánh dấu cần sửa (xem [`storm`]).
+/// Nhóm trong bão (`storm_id`) không có tin gốc riêng ở Destination đó: dòng của nó không bao giờ dirty, thay vào đó tin
+/// tóm tắt của bão được đánh dấu cần sửa (xem [`storm`]).
 pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Option<i64>) -> sqlx::Result<()> {
     storm::detach_if_finished(conn, group_id).await?;
     let updated = sqlx::query(
@@ -48,20 +49,20 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
     .await?
     .rows_affected();
 
-    if updated == 0 {
-        let target: Option<(Uuid, i64, Option<i64>, i32, i32)> = sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT d.id, d.chat_id, d.message_thread_id, d.storm_threshold, d.storm_window_minutes \
-             FROM alert_groups g \
-             JOIN routes r ON r.id = g.route_id \
-             JOIN destinations d ON d.id = r.destination_id AND d.enabled \
-             WHERE g.id = $1 AND g.status <> 'resolved' AND {SEVERITY_ALLOWED}"
-        )))
-        .bind(group_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-        let Some((destination_id, chat_id, message_thread_id, threshold, window_minutes)) = target else {
-            return Ok(());
-        };
+    let targets: Vec<(Uuid, i64, Option<i64>, i32, i32)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT d.id, d.chat_id, d.message_thread_id, d.storm_threshold, d.storm_window_minutes \
+         FROM alert_groups g \
+         JOIN route_destinations rd ON rd.route_id = g.route_id \
+         JOIN destinations d ON d.id = rd.destination_id AND d.enabled \
+         WHERE g.id = $1 AND g.status <> 'resolved' AND {SEVERITY_ALLOWED} \
+           AND NOT EXISTS (SELECT 1 FROM group_messages m WHERE m.alert_group_id = g.id AND m.destination_id = d.id) \
+         ORDER BY rd.position"
+    )))
+    .bind(group_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut inserted = 0;
+    for (destination_id, chat_id, message_thread_id, threshold, window_minutes) in targets {
         let storm_id = storm::place(
             conn,
             &storm::Target {
@@ -73,7 +74,7 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
             },
         )
         .await?;
-        let inserted = sqlx::query(
+        inserted += sqlx::query(
             "INSERT INTO group_messages (alert_group_id, destination_id, chat_id, message_thread_id, \
                last_timeline_id_sent, storm_id, dirty) \
              SELECT g.id, $3, $4, $5, \
@@ -91,22 +92,22 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
         .execute(&mut *conn)
         .await?
         .rows_affected();
-        if inserted == 0 {
-            return Ok(());
-        }
+    }
+    if updated == 0 && inserted == 0 {
+        return Ok(());
     }
     storm::touch(conn, group_id).await?;
     notify(conn).await
 }
 
-/// Route vừa được gán Destination: tạo tin gốc cho các nhóm **đang mở** chưa có tin, không reply lịch sử
-/// (con trỏ = sự kiện timeline mới nhất). Gọi trong transaction đang giữ `groups::lock`.
+/// Route vừa thêm Destination: tạo tin gốc cho các nhóm **đang mở** của Route chưa có tin ở Destination đó, không reply
+/// lịch sử (con trỏ = sự kiện timeline mới nhất), không vào bão. Gọi trong transaction đang giữ `groups::lock`.
 pub async fn attach_open_groups(conn: &mut PgConnection, route_id: Uuid) -> sqlx::Result<u64> {
-    attach(conn, "r.id = $1", route_id).await
+    attach(conn, "rd.route_id = $1", route_id).await
 }
 
-/// Destination vừa hạ `min_severity`: gửi bù tin gốc cho các nhóm đang mở của mọi Route trỏ tới nó, nay đủ mức mà
-/// chưa có tin — như [`attach_open_groups`]. Gọi trong transaction đang giữ `groups::lock`.
+/// Destination vừa hạ `min_severity`: gửi bù tin gốc cho các nhóm đang mở của mọi Route gửi tới nó, nay đủ mức mà
+/// chưa có tin ở đó — như [`attach_open_groups`]. Gọi trong transaction đang giữ `groups::lock`.
 pub async fn attach_destination_groups(conn: &mut PgConnection, destination_id: Uuid) -> sqlx::Result<u64> {
     attach(conn, "d.id = $1", destination_id).await
 }
@@ -118,10 +119,10 @@ async fn attach(conn: &mut PgConnection, filter: &'static str, id: Uuid) -> sqlx
          SELECT g.id, d.id, d.chat_id, d.message_thread_id, \
                 COALESCE((SELECT MAX(t.id) FROM timeline_entries t WHERE t.alert_group_id = g.id), 0) \
          FROM alert_groups g \
-         JOIN routes r ON r.id = g.route_id \
-         JOIN destinations d ON d.id = r.destination_id AND d.enabled \
+         JOIN route_destinations rd ON rd.route_id = g.route_id \
+         JOIN destinations d ON d.id = rd.destination_id AND d.enabled \
          WHERE {filter} AND g.status <> 'resolved' AND {SEVERITY_ALLOWED} \
-           AND NOT EXISTS (SELECT 1 FROM group_messages m WHERE m.alert_group_id = g.id AND m.destination_id IS NOT NULL) \
+           AND NOT EXISTS (SELECT 1 FROM group_messages m WHERE m.alert_group_id = g.id AND m.destination_id = d.id) \
          ON CONFLICT (alert_group_id, destination_id) DO NOTHING"
     )))
     .bind(id)
