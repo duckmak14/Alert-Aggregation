@@ -56,7 +56,7 @@ docker save alert-web:$TAG | ctr -n k8s.io images import --base-name docker.io/l
 ## 3. Apply và đổi image
 
 ```bash
-kubectl apply -f deploy/k8s/postgres.yaml -f deploy/k8s/backend.yaml -f deploy/k8s/frontend.yaml -f deploy/k8s/monitoring.yaml
+kubectl apply -f deploy/k8s/postgres.yaml -f deploy/k8s/backend.yaml -f deploy/k8s/frontend.yaml
 kubectl -n alert-aggregation set image deploy/alert-api alert-api=docker.io/library/alert-api:$TAG
 kubectl -n alert-aggregation set image deploy/alert-web alert-web=docker.io/library/alert-web:$TAG
 kubectl -n alert-aggregation rollout status deploy/alert-api
@@ -67,12 +67,14 @@ kubectl -n alert-aggregation rollout status deploy/alert-web
   manifest luôn cho biết cụm đang chạy bản nào.
 - `alert-api` tự chạy migration khi khởi động: xem log trước khi coi là xong
   (`kubectl -n alert-aggregation logs deploy/alert-api`).
+- `monitoring.yaml` cần CRD của kube-prometheus-stack: cài stack trước (lệnh ở đầu `monitoring/kube-prometheus-stack-values.yaml`), rồi
+  `kubectl apply -f deploy/k8s/monitoring.yaml`.
 
 ## 4. Công tắc Telegram (`k8s/backend.yaml`)
 
 | Biến | Giá trị | Ý nghĩa |
 |---|---|---|
 | `Telegram__Enabled` | `"true"` | Gửi Alert Group sang Telegram (giai đoạn Shadow, chạy song song receiver cũ) |
-| `Telegram__Actions` | `"false"` | Nút Ack / Snooze / Resolve trong Telegram; bật sau khi đã bấm thử trên bot thật |
+| `Telegram__Actions` | `"true"` | Nút Ack / Snooze / Resolve trong Telegram; chỉ người đã liên kết tài khoản bấm được |
 
 Destination (chat Telegram) và Route cấu hình trên web, lưu trong DB.
