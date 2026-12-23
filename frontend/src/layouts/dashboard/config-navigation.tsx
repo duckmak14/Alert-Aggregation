@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { paths } from 'src/routes/paths';
 
+import { CONFIG } from 'src/config-global';
 import { useAuthContext } from 'src/auth/hooks';
 
 import Iconify from 'src/components/iconify';
@@ -35,7 +36,7 @@ export function useNavData() {
             icon: icon('solar:danger-triangle-bold-duotone'),
           },
           {
-            title: 'Lịch trực',
+            title: CONFIG.showOncallSchedules ? 'Lịch trực' : 'Escalation',
             path: paths.dashboard.oncall,
             icon: icon('solar:calendar-bold-duotone'),
           },

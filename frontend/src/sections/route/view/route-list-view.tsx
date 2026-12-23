@@ -24,6 +24,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 
 import { paths } from 'src/routes/paths';
 
+import { CONFIG } from 'src/config-global';
 import { useAuthContext } from 'src/auth/hooks';
 import {
   saveRoute,
@@ -234,12 +235,16 @@ export function RouteListView() {
       width: 160,
       renderCell: ({ row }) => (row.destinations.length ? row.destinations.join(', ') : '—'),
     },
-    {
-      field: 'oncallScheduleId',
-      headerName: 'Lịch trực',
-      width: 150,
-      renderCell: ({ row }) => schedules.find((s) => s.id === row.oncallScheduleId)?.name ?? '—',
-    },
+    ...(CONFIG.showOncallSchedules
+      ? [
+          {
+            field: 'oncallScheduleId',
+            headerName: 'Lịch trực',
+            width: 150,
+            renderCell: ({ row }) => schedules.find((s) => s.id === row.oncallScheduleId)?.name ?? '—',
+          } satisfies GridColDef<Route>,
+        ]
+      : []),
     {
       field: 'escalationPolicyId',
       headerName: 'Escalation',
@@ -360,6 +365,7 @@ export function RouteListView() {
                 />
               )}
             />
+            {CONFIG.showOncallSchedules && (
             <TextField
               select
               label="Lịch trực"
@@ -374,12 +380,13 @@ export function RouteListView() {
                 </MenuItem>
               ))}
             </TextField>
+            )}
             <TextField
               select
               label="Escalation policy"
               value={form.escalationPolicyId}
               onChange={(e) => setForm({ ...form, escalationPolicyId: e.target.value })}
-              helperText="Nhóm firing chưa ai nhận được báo lần lượt theo các bước của policy (quản lý ở màn Lịch trực)."
+              helperText={`Nhóm firing chưa ai nhận được báo lần lượt theo các bước của policy (quản lý ở màn ${CONFIG.showOncallSchedules ? 'Lịch trực' : 'Escalation'}).`}
             >
               <MenuItem value="">Không gắn</MenuItem>
               {policies.map((p) => (

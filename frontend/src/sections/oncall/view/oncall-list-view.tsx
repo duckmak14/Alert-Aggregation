@@ -32,6 +32,7 @@ import { paths } from 'src/routes/paths';
 
 import { fDateTime } from 'src/utils/format-time';
 
+import { CONFIG } from 'src/config-global';
 import { useAuthContext } from 'src/auth/hooks';
 import {
   useUsers,
@@ -207,7 +208,10 @@ export function OncallListView() {
   const [overrideEnd, setOverrideEnd] = useState('');
   const [removingOverride, setRemovingOverride] = useState<OncallOverride | null>(null);
   const [shiftsVersion, setShiftsVersion] = useState(0);
-  const [tab, setTab] = useState<'schedules' | 'escalation'>('schedules');
+  const [tab, setTab] = useState<'schedules' | 'escalation'>(
+    CONFIG.showOncallSchedules ? 'schedules' : 'escalation'
+  );
+  const title = CONFIG.showOncallSchedules ? 'Lịch trực' : 'Escalation';
 
   const activeUsers = users.filter((u) => !u.disabledAt);
 
@@ -294,8 +298,8 @@ export function OncallListView() {
   return (
     <Container maxWidth={settings.themeStretch ? false : 'xl'}>
       <CustomBreadcrumbs
-        heading="Lịch trực"
-        links={[{ name: 'Tổng quan', href: paths.dashboard.root }, { name: 'Lịch trực' }]}
+        heading={title}
+        links={[{ name: 'Tổng quan', href: paths.dashboard.root }, { name: title }]}
         action={
           isAdmin &&
           tab === 'schedules' && (
@@ -307,10 +311,12 @@ export function OncallListView() {
         sx={{ mb: { xs: 3, md: 5 } }}
       />
 
-      <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 3 }}>
-        <Tab value="schedules" label="Lịch trực" />
-        <Tab value="escalation" label="Escalation" />
-      </Tabs>
+      {CONFIG.showOncallSchedules && (
+        <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 3 }}>
+          <Tab value="schedules" label="Lịch trực" />
+          <Tab value="escalation" label="Escalation" />
+        </Tabs>
+      )}
 
       {tab === 'escalation' && <EscalationPolicies isAdmin={isAdmin} users={users} schedules={schedules} />}
 
