@@ -13,10 +13,14 @@ pub mod render;
 pub mod storm;
 pub mod telegram;
 
-use sqlx::PgConnection;
+use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
 pub const CHANNEL: &str = "messenger";
+
+/// Mức nhóm `g` đạt mức tối thiểu của Destination `d` (`critical` > `warning` > `info`, như `severity_rank`).
+const SEVERITY_ALLOWED: &str = "(CASE g.severity WHEN 'critical' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END) >= \
+     (CASE d.min_severity WHEN 'critical' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END)";
 
 pub(crate) async fn notify(conn: &mut PgConnection) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_notify($1, '')")
@@ -26,7 +30,8 @@ pub(crate) async fn notify(conn: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Đánh dấu tin của nhóm cần đối chiếu lại. Nhóm đang mở chưa có tin mà Route có Destination (đang bật) thì tạo tin.
+/// Đánh dấu tin của nhóm cần đối chiếu lại. Nhóm đang mở chưa có tin mà Route có Destination (đang bật) và mức nhóm đạt
+/// `min_severity` của Destination thì tạo tin — nhóm dưới ngưỡng tăng mức sau đó sẽ có tin ở lần gọi kế tiếp.
 /// `entry_id`: sự kiện timeline vừa ghi — tin mới tạo bắt đầu con trỏ reply từ đó (không reply cho chính sự kiện tạo ra nó).
 /// Gọi trong transaction đang giữ `groups::lock`.
 ///
@@ -44,13 +49,13 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
     .rows_affected();
 
     if updated == 0 {
-        let target: Option<(Uuid, i64, Option<i64>, i32, i32)> = sqlx::query_as(
+        let target: Option<(Uuid, i64, Option<i64>, i32, i32)> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT d.id, d.chat_id, d.message_thread_id, d.storm_threshold, d.storm_window_minutes \
              FROM alert_groups g \
              JOIN routes r ON r.id = g.route_id \
              JOIN destinations d ON d.id = r.destination_id AND d.enabled \
-             WHERE g.id = $1 AND g.status <> 'resolved'",
-        )
+             WHERE g.id = $1 AND g.status <> 'resolved' AND {SEVERITY_ALLOWED}"
+        )))
         .bind(group_id)
         .fetch_optional(&mut *conn)
         .await?;
@@ -97,18 +102,29 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
 /// Route vừa được gán Destination: tạo tin gốc cho các nhóm **đang mở** chưa có tin, không reply lịch sử
 /// (con trỏ = sự kiện timeline mới nhất). Gọi trong transaction đang giữ `groups::lock`.
 pub async fn attach_open_groups(conn: &mut PgConnection, route_id: Uuid) -> sqlx::Result<u64> {
-    let inserted = sqlx::query(
+    attach(conn, "r.id = $1", route_id).await
+}
+
+/// Destination vừa hạ `min_severity`: gửi bù tin gốc cho các nhóm đang mở của mọi Route trỏ tới nó, nay đủ mức mà
+/// chưa có tin — như [`attach_open_groups`]. Gọi trong transaction đang giữ `groups::lock`.
+pub async fn attach_destination_groups(conn: &mut PgConnection, destination_id: Uuid) -> sqlx::Result<u64> {
+    attach(conn, "d.id = $1", destination_id).await
+}
+
+/// `filter` là literal của hai hàm trên (tham số luôn qua `bind`), nên bọc `AssertSqlSafe` an toàn.
+async fn attach(conn: &mut PgConnection, filter: &'static str, id: Uuid) -> sqlx::Result<u64> {
+    let inserted = sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO group_messages (alert_group_id, destination_id, chat_id, message_thread_id, last_timeline_id_sent) \
          SELECT g.id, d.id, d.chat_id, d.message_thread_id, \
                 COALESCE((SELECT MAX(t.id) FROM timeline_entries t WHERE t.alert_group_id = g.id), 0) \
          FROM alert_groups g \
          JOIN routes r ON r.id = g.route_id \
          JOIN destinations d ON d.id = r.destination_id AND d.enabled \
-         WHERE r.id = $1 AND g.status <> 'resolved' \
+         WHERE {filter} AND g.status <> 'resolved' AND {SEVERITY_ALLOWED} \
            AND NOT EXISTS (SELECT 1 FROM group_messages m WHERE m.alert_group_id = g.id AND m.destination_id IS NOT NULL) \
-         ON CONFLICT (alert_group_id, destination_id) DO NOTHING",
-    )
-    .bind(route_id)
+         ON CONFLICT (alert_group_id, destination_id) DO NOTHING"
+    )))
+    .bind(id)
     .execute(&mut *conn)
     .await?
     .rows_affected();

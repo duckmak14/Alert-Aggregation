@@ -257,6 +257,10 @@ export type Destination = {
   stormThreshold: number;
   stormWindowMinutes: number;
   activeStorm: { id: number; startedAt: string; groupCount: number } | null;
+  /** Nhóm có mức thấp hơn không có tin gốc trên Destination. `info` = gửi tất cả. */
+  minSeverity: Severity;
+  /** Chỉ có trong trả lời PATCH khi vừa hạ minSeverity: số nhóm đang mở được gửi bù tin gốc. */
+  attachedGroups?: number;
 };
 
 export type RouteTestResult = {
