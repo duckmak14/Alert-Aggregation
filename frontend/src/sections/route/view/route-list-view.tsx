@@ -16,6 +16,7 @@ import IconButton from '@mui/material/IconButton';
 import CardHeader from '@mui/material/CardHeader';
 import Typography from '@mui/material/Typography';
 import DialogTitle from '@mui/material/DialogTitle';
+import Autocomplete from '@mui/material/Autocomplete';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
@@ -43,7 +44,7 @@ import { ConfirmDialog } from 'src/components/custom-dialog';
 import { useSettingsContext } from 'src/components/settings';
 import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
-import type { Route, RouteTestResult } from 'src/types/alerting';
+import type { Route, Destination, RouteTestResult } from 'src/types/alerting';
 
 // ----------------------------------------------------------------------
 
@@ -55,7 +56,7 @@ type FormState = {
   reopenWindowMinutes: string;
   enabled: boolean;
   /** '' = không gửi Telegram. */
-  destinationId: string;
+  destinationIds: string[];
   /** '' = tắt. */
   ackTimeoutMinutes: string;
   /** '' = tắt. */
@@ -69,6 +70,9 @@ type FormState = {
 /** '' (tắt) ⇄ null. */
 const optionalMinutes = (value: string) => (value.trim() === '' ? null : Number(value));
 
+/** Khớp giới hạn của backend. */
+const MAX_DESTINATIONS = 5;
+
 const EMPTY: FormState = {
   name: '',
   position: '100',
@@ -76,7 +80,7 @@ const EMPTY: FormState = {
   groupBy: 'alertname',
   reopenWindowMinutes: '60',
   enabled: true,
-  destinationId: '',
+  destinationIds: [],
   ackTimeoutMinutes: '',
   reminderMinutes: '',
   oncallScheduleId: '',
@@ -112,7 +116,6 @@ export function RouteListView() {
   const { destinations } = useDestinations();
   const { schedules } = useOncallSchedules();
   const { policies } = useEscalationPolicies();
-  const destinationName = (id: string | null) => destinations.find((d) => d.id === id)?.name ?? null;
 
   const [editing, setEditing] = useState<Route | 'new' | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
@@ -131,7 +134,7 @@ export function RouteListView() {
             groupBy: row.groupBy.join(', '),
             reopenWindowMinutes: String(row.reopenWindowMinutes),
             enabled: row.enabled,
-            destinationId: row.destinationId ?? '',
+            destinationIds: row.destinationIds,
             ackTimeoutMinutes: row.ackTimeoutMinutes === null ? '' : String(row.ackTimeoutMinutes),
             reminderMinutes: row.reminderMinutes === null ? '' : String(row.reminderMinutes),
             oncallScheduleId: row.oncallScheduleId ?? '',
@@ -144,19 +147,22 @@ export function RouteListView() {
     if (!editing) return;
     setSaving(true);
     try {
-      await saveRoute(editing === 'new' ? null : editing.id, {
+      const saved = await saveRoute(editing === 'new' ? null : editing.id, {
         name: form.name,
         position: Number(form.position) || 0,
         matchers: form.matchers.split('\n').map((m) => m.trim()).filter(Boolean),
         groupBy: form.groupBy.split(',').map((l) => l.trim()).filter(Boolean),
         reopenWindowMinutes: Number(form.reopenWindowMinutes) || 0,
         enabled: form.enabled,
-        destinationId: form.destinationId || null,
+        destinationIds: form.destinationIds,
         ackTimeoutMinutes: optionalMinutes(form.ackTimeoutMinutes),
         reminderMinutes: optionalMinutes(form.reminderMinutes),
         oncallScheduleId: form.oncallScheduleId || null,
         escalationPolicyId: form.escalationPolicyId || null,
       });
+      if (saved.attachedGroups) {
+        enqueueSnackbar(`Đã gửi bù tin cho ${saved.attachedGroups} nhóm đang mở.`);
+      }
       setEditing(null);
       mutate();
     } catch (e) {
@@ -223,10 +229,10 @@ export function RouteListView() {
     { field: 'reopenWindowMinutes', headerName: 'Reopen (phút)', width: 110, type: 'number' },
     { field: 'openGroups', headerName: 'Nhóm mở', width: 90, type: 'number' },
     {
-      field: 'destinationId',
+      field: 'destinations',
       headerName: 'Telegram',
       width: 160,
-      renderCell: ({ row }) => destinationName(row.destinationId) ?? '—',
+      renderCell: ({ row }) => (row.destinations.length ? row.destinations.join(', ') : '—'),
     },
     {
       field: 'oncallScheduleId',
@@ -327,21 +333,33 @@ export function RouteListView() {
               onChange={(e) => setForm({ ...form, reopenWindowMinutes: e.target.value })}
               helperText="Alert cùng khoá firing lại trong khoảng này sau khi hệ thống resolve → mở lại nhóm cũ"
             />
-            <TextField
-              select
-              label="Gửi Telegram tới"
-              value={form.destinationId}
-              onChange={(e) => setForm({ ...form, destinationId: e.target.value })}
-              helperText="Gán Destination thì các nhóm đang mở của Route cũng được gửi tin gốc. Đổi Destination chỉ áp dụng cho nhóm mới."
-            >
-              <MenuItem value="">Không gửi</MenuItem>
-              {destinations.map((d) => (
-                <MenuItem key={d.id} value={d.id}>
-                  {d.name}
-                  {!d.enabled && ' (tắt)'}
-                </MenuItem>
-              ))}
-            </TextField>
+            <Autocomplete
+              multiple
+              options={destinations}
+              value={form.destinationIds
+                .map((id) => destinations.find((d) => d.id === id))
+                .filter((d): d is Destination => !!d)}
+              onChange={(_, value) => setForm({ ...form, destinationIds: value.map((d) => d.id) })}
+              getOptionLabel={(d) => (d.enabled ? d.name : `${d.name} (tắt)`)}
+              getOptionDisabled={(d) =>
+                form.destinationIds.length >= MAX_DESTINATIONS && !form.destinationIds.includes(d.id)
+              }
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              renderValue={(value, getItemProps) =>
+                value.map((d, i) => {
+                  const { key, ...props } = getItemProps({ index: i });
+                  return <Chip key={key} {...props} size="small" label={`${i + 1}. ${d.name}`} />;
+                })
+              }
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label="Gửi Telegram tới"
+                  placeholder={form.destinationIds.length ? '' : 'Không gửi'}
+                  helperText={`Tối đa ${MAX_DESTINATIONS} chat, mỗi chat có tin riêng. Thêm Destination thì nhóm đang mở được gửi bù tin; bỏ ra thì tin đã gửi ở đó vẫn được cập nhật tới khi xử lý xong. Destination đầu tiên là mặc định khi khai báo Incident.`}
+                />
+              )}
+            />
             <TextField
               select
               label="Lịch trực"

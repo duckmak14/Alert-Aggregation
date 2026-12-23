@@ -609,9 +609,9 @@ async fn direct_for_group(
 ) -> anyhow::Result<Option<(String, Option<Value>)>> {
     let group: Option<DirectGroupRow> = sqlx::query_as(
         "SELECT g.number, g.title, g.status, g.severity, g.firing_count, r.name AS route_name, \
-           d.name AS destination_name \
+           (SELECT string_agg(d.name, ', ' ORDER BY rd.position) FROM route_destinations rd \
+              JOIN destinations d ON d.id = rd.destination_id AND d.enabled WHERE rd.route_id = r.id) AS destination_name \
          FROM alert_groups g LEFT JOIN routes r ON r.id = g.route_id \
-         LEFT JOIN destinations d ON d.id = r.destination_id AND d.enabled \
          WHERE g.id = $1",
     )
     .bind(group_id)

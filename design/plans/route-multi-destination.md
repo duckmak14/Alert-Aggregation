@@ -3,7 +3,7 @@
 Nhánh code dự kiến `feat/route-multi-destination` (cắt từ `main` khi duyệt). Mức **Lớn**: migration **có xoá cột**
 (`routes.destination_id`), đổi quy tắc gửi tin Telegram và đổi API Route (mục 3 `CLAUDE.md`: sửa `design/L1.md` cùng lúc).
 **Chưa code cho tới khi duyệt.**
-Trạng thái: **chờ duyệt**. Các quyết định dưới đây đã chốt qua hỏi đáp ngày 23/12/2026 (Q1–Q13).
+Trạng thái: **đã duyệt "dùng mặc định" 23/12/2026**. Các quyết định dưới đây đã chốt qua hỏi đáp ngày 23/12/2026 (Q1–Q13).
 
 ## 1. Mục tiêu và phạm vi
 
@@ -136,3 +136,12 @@ Ghi chú: nhóm cũ được thêm tin ở Destination mới qua bước 1 (vd. 
 | Q13 | Audit log ghi danh sách Destination trước / sau theo tên |
 
 Câu hỏi còn mở: không. "Duyệt" = bắt đầu code trên nhánh `feat/route-multi-destination`.
+
+## Ghi chú khi code
+- `mark_dirty` tạo tin còn thiếu cho mọi Destination hiện tại của Route (lọc `min_severity`, theo `position`), nên thêm
+  Destination sau đó thì sự kiện kế tiếp của nhóm cũng tạo tin ở đó; `PATCH` thêm Destination gửi bù ngay qua
+  `attach_open_groups` và trả `attachedGroups`.
+- Tin riêng Escalation liệt kê Destination đang bật theo thứ tự (`Dest-A, Dest-C`).
+- Kiểm: e2e `mdest.mjs` 38/38 (danh sách, 2 tin gốc, nút ở chat A sửa tin chat B, `min_severity` / bão riêng, gửi bù,
+  bỏ Destination, Incident, Audit). Hồi quy storm, inc, coord, pm, esc, dms đều đạt. Migration chạy trên DB có dữ liệu:
+  Route giữ đúng Destination cũ.

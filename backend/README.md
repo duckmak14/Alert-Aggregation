@@ -49,8 +49,8 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
 | POST | `/api/integrations/{id}/test-alertmanager` | Admin, gọi `GET /api/v2/status` → `{ version, cluster, uptime }`, lỗi → 502 |
-| GET / POST | `/api/routes` | Admin để tạo; trường `destinationId`, `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn), `escalationPolicyId` (`null` = không escalation; có thì không chạy Reminder) |
-| PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được. Gán `destinationId` → gửi bù tin gốc cho nhóm đang mở |
+| GET / POST | `/api/routes` | Admin để tạo; trường `destinationIds` (danh sách theo thứ tự, tối đa 5, `[]` = không gửi Telegram; hai Destination cùng chat + topic → 400; trường cũ `destinationId` gửi một mình → 400), trả thêm `destinations` (tên), `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn), `escalationPolicyId` (`null` = không escalation; có thì không chạy Reminder) |
+| PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được. Thêm Destination vào `destinationIds` → gửi bù tin gốc cho nhóm đang mở chưa có tin ở đó, trả `attachedGroups`; bỏ Destination → tin đã gửi vẫn được cập nhật |
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
 | POST | `/api/snapshots/{id}/replay` | Admin, xử lý lại |
@@ -64,7 +64,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | DELETE | `/api/oncall/overrides/{id}` | Admin, hoặc người trực thay / người tạo |
 | GET / POST | `/api/escalation-policies` | GET khi đăng nhập (kèm `steps`, `routes`); POST (Admin) `{ name, repeat (0–5), steps: [{ scheduleId? \| userId?, waitMinutes (1–1440) }] }`, 1–10 bước |
 | PATCH / DELETE | `/api/escalation-policies/{id}` | Admin; gửi `steps` là thay cả danh sách; DELETE trả 409 khi Route còn dùng. DELETE lịch trực cũng trả 409 khi bước nào dùng lịch đó |
-| GET / POST | `/api/incidents` | GET lọc `status` (`open` mặc định, `resolved`, `all`), `severity`, `postmortem=missing` (SEV1 / SEV2 đã Resolved chưa công bố postmortem), phân trang. POST `{ title?, severity?, summary?, commanderId?, destinationId?, alertGroupIds? }`: thiếu tiêu đề / SEV / Destination thì lấy theo nhóm đầu tiên (critical → `sev2`, còn lại `sev3`; Destination của Route), `destinationId: null` = không gửi Telegram; Chỉ huy mặc định là người khai báo |
+| GET / POST | `/api/incidents` | GET lọc `status` (`open` mặc định, `resolved`, `all`), `severity`, `postmortem=missing` (SEV1 / SEV2 đã Resolved chưa công bố postmortem), phân trang. POST `{ title?, severity?, summary?, commanderId?, destinationId?, alertGroupIds? }`: thiếu tiêu đề / SEV / Destination thì lấy theo nhóm đầu tiên (critical → `sev2`, còn lại `sev3`; Destination đầu tiên của Route), `destinationId: null` = không gửi Telegram; Chỉ huy mặc định là người khai báo |
 | GET / PATCH / DELETE | `/api/incidents/{id}` | Thêm `startedAt`, `postmortemStatus`. GET kèm `groups`, `responders`, `suggestedGroups` (nhóm mở cùng `cluster` + `namespace`), `timeline`, `messages`. PATCH `{ title, severity, summary, status, commanderId, destinationId }`; Resolved chỉ mở lại về `investigating`. DELETE: Admin, gỡ các nhóm, tin Telegram đã gửi giữ nguyên |
 | POST | `/api/incidents/{id}/updates` · `/notes` | `{ text, status? }` cập nhật (reply Telegram) / `{ text }` ghi chú (chỉ web) |
 | POST / DELETE | `/api/incidents/{id}/groups`, `/api/incidents/{id}/groups/{groupId}` | `{ alertGroupIds }` (tối đa 100; nhóm thuộc Incident khác thì chuyển) / gỡ nhóm |

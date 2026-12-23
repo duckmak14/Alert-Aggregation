@@ -348,7 +348,12 @@ async fn join_from_telegram(
 }
 
 /// Khai báo Incident từ nút dưới tin gốc nhóm. `Err` = câu báo.
-async fn declare_from_telegram(p: &Poller, group_id: Uuid, user_id: Uuid) -> anyhow::Result<Result<i64, String>> {
+async fn declare_from_telegram(
+    p: &Poller,
+    group_id: Uuid,
+    destination_id: Option<Uuid>,
+    user_id: Uuid,
+) -> anyhow::Result<Result<i64, String>> {
     let mut tx = p.pool.begin().await?;
     groups::lock(&mut tx).await?;
     // Bấm trùng / người khác vừa khai báo: kiểm lại dưới lock.
@@ -363,7 +368,7 @@ async fn declare_from_telegram(p: &Poller, group_id: Uuid, user_id: Uuid) -> any
         return Ok(Err(format!("Nhóm đã thuộc INC-{number}.")));
     }
     let user = telegram_user(user_id);
-    let body = incident_api::CreateInput::from_group(group_id);
+    let body = incident_api::CreateInput::from_group(group_id, destination_id);
     match incident_api::declare(&mut tx, &user, Some("telegram"), body).await {
         Ok((_, number)) => {
             tx.commit().await?;
@@ -379,6 +384,8 @@ async fn declare_from_telegram(p: &Poller, group_id: Uuid, user_id: Uuid) -> any
 #[derive(sqlx::FromRow)]
 struct Target {
     alert_group_id: Uuid,
+    /// Destination của tin vừa bấm: khai báo Incident gửi về đúng chat này.
+    destination_id: Option<Uuid>,
     number: i64,
     status: String,
     can_declare: bool,
@@ -412,7 +419,7 @@ async fn handle_callback(p: &Poller, cq: &Value) -> anyhow::Result<()> {
     }
     // Không tin callback_data: nút phải nằm đúng trên tin gốc đã gửi cho group_messages này.
     let target: Option<Target> = sqlx::query_as(
-        "SELECT m.alert_group_id, g.number, g.status, \
+        "SELECT m.alert_group_id, m.destination_id, g.number, g.status, \
            NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = g.incident_id AND i.status <> 'resolved') AS can_declare \
          FROM group_messages m \
          JOIN alert_groups g ON g.id = m.alert_group_id \
@@ -464,7 +471,7 @@ async fn handle_callback(p: &Poller, cq: &Value) -> anyhow::Result<()> {
             return result.map_err(Into::into);
         }
         Callback::Declare => {
-            let text = match declare_from_telegram(p, target.alert_group_id, user_id).await? {
+            let text = match declare_from_telegram(p, target.alert_group_id, target.destination_id, user_id).await? {
                 // Tin gốc nhóm được dispatcher sửa (dòng "Thuộc INC-N", bỏ nút).
                 Ok(number) => format!("Đã khai báo INC-{number} cho #{n}"),
                 Err(message) => {

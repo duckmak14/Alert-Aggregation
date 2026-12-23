@@ -48,7 +48,7 @@ pub struct DestinationDto {
 const SELECT_DESTINATION: &str = "SELECT d.id, d.name, d.chat_id, d.message_thread_id, d.enabled, d.created_at, \
      d.updated_at, \
      COALESCE((SELECT array_agg(r.name ORDER BY r.is_default, r.position, r.name) FROM routes r \
-               WHERE r.destination_id = d.id), '{}') AS routes, \
+               JOIN route_destinations rd ON rd.route_id = r.id WHERE rd.destination_id = d.id), '{}') AS routes, \
      (SELECT COUNT(*) FROM group_messages m WHERE m.destination_id = d.id AND m.blocked) \
        + (SELECT COUNT(*) FROM storms s WHERE s.destination_id = d.id AND s.blocked AND NOT s.finished) AS blocked_messages, \
      d.storm_threshold, d.storm_window_minutes, \

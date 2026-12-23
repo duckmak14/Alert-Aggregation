@@ -136,7 +136,9 @@ function DeclareForm({ onClose, onDone, group }: DeclareProps) {
             value={destination}
             onChange={(e) => setDestination(e.target.value)}
           >
-            {group && <MenuItem value="route">Destination của Route nhóm #{group.number}</MenuItem>}
+            {group && (
+              <MenuItem value="route">Destination đầu tiên của Route nhóm #{group.number}</MenuItem>
+            )}
             <MenuItem value="none">Không gửi</MenuItem>
             {destinations
               .filter((d) => d.enabled)

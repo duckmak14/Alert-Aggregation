@@ -379,7 +379,7 @@ pub struct CreateInput {
     severity: Option<String>,
     summary: Option<String>,
     commander_id: Option<Uuid>,
-    /// Không gửi: lấy Destination của Route nhóm đầu tiên. `null`: không gửi Telegram.
+    /// Không gửi: lấy Destination đầu tiên của Route nhóm đầu tiên. `null`: không gửi Telegram.
     #[serde(default, deserialize_with = "double_option")]
     destination_id: Option<Option<Uuid>>,
     #[serde(default)]
@@ -387,10 +387,12 @@ pub struct CreateInput {
 }
 
 impl CreateInput {
-    /// Khai báo từ một nhóm với mọi giá trị mặc định (nút Telegram).
-    pub(crate) fn from_group(group_id: Uuid) -> Self {
+    /// Khai báo từ một nhóm với mọi giá trị mặc định (nút Telegram). `destination`: Destination của tin vừa bấm nút
+    /// (Route có nhiều Destination thì Incident gửi về đúng chat đó); `None` = mặc định theo Route.
+    pub(crate) fn from_group(group_id: Uuid, destination: Option<Uuid>) -> Self {
         Self {
             alert_group_ids: vec![group_id],
+            destination_id: destination.map(Some),
             ..Self::default()
         }
     }
@@ -427,8 +429,10 @@ pub(crate) async fn declare(
     let first: Option<FirstGroup> = match ids.first() {
         Some(id) => Some(
             sqlx::query_as(
-                "SELECT g.title, g.severity, r.destination_id FROM alert_groups g \
-                 LEFT JOIN routes r ON r.id = g.route_id WHERE g.id = $1",
+                "SELECT g.title, g.severity, \
+                   (SELECT rd.destination_id FROM route_destinations rd WHERE rd.route_id = g.route_id \
+                    ORDER BY rd.position LIMIT 1) AS destination_id \
+                 FROM alert_groups g WHERE g.id = $1",
             )
             .bind(id)
             .fetch_optional(&mut *tx)
