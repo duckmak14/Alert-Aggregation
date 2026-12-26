@@ -32,6 +32,7 @@ export const paths = {
     routes: `${ROOTS.DASHBOARD}/routes`,
     snapshots: `${ROOTS.DASHBOARD}/snapshots`,
     destinations: `${ROOTS.DASHBOARD}/destinations`,
+    channels: `${ROOTS.DASHBOARD}/channels`,
     users: `${ROOTS.DASHBOARD}/users`,
     audit: `${ROOTS.DASHBOARD}/audit`,
     oncall: `${ROOTS.DASHBOARD}/oncall`,

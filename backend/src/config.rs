@@ -72,6 +72,39 @@ pub struct TelegramConfig {
     pub actions: bool,
 }
 
+/// Email (SMTP) của kênh loại `email`. Mật khẩu chỉ đọc từ cấu hình, không log, không trả qua API.
+#[derive(Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub from: String,
+    pub tls: SmtpTls,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmtpTls {
+    None,
+    StartTls,
+    Tls,
+}
+
+/// Kênh gửi ra ngoài (email, webhook) — xem `channels`.
+#[derive(Clone)]
+pub struct ChannelsConfig {
+    /// Khoá mã hoá secret của kênh (Channels:Secret, tối thiểu 32 ký tự). Thiếu thì không lưu được secret webhook.
+    pub secret: Option<String>,
+    /// Không có = kênh email báo "chưa cấu hình SMTP".
+    pub smtp: Option<SmtpConfig>,
+    /// Gốc công khai của web (PublicUrl), để dựng link trong thư / webhook. Thiếu thì bỏ link.
+    pub public_url: Option<String>,
+    /// Số lần gửi tối đa mỗi kênh trong một phút (Channels:RatePerMinute, mặc định 30).
+    pub rate_per_minute: u32,
+    /// Cho phép webhook `http://` (mặc định tắt: chỉ `https://`).
+    pub allow_http: bool,
+}
+
 pub struct Config {
     pub address: String,
     pub database_url: String,
@@ -81,6 +114,7 @@ pub struct Config {
     pub admin_email: Option<String>,
     pub admin_password: Option<String>,
     pub telegram: TelegramConfig,
+    pub channels: ChannelsConfig,
 }
 
 impl Config {
@@ -107,7 +141,50 @@ impl Config {
             bail!("Telegram:Enabled / Telegram:Actions bật nhưng thiếu Telegram:BotToken (đặt qua biến môi trường Telegram__BotToken)");
         }
 
+        let channel_secret = s.get("Channels:Secret").filter(|v| !v.is_empty());
+        if channel_secret.as_ref().is_some_and(|v| v.len() < 32) {
+            bail!("Channels:Secret phải dài tối thiểu 32 ký tự (đặt qua biến môi trường Channels__Secret)");
+        }
+        let smtp = match s.get("Smtp:Host").filter(|v| !v.is_empty()) {
+            None => None,
+            Some(host) => {
+                let tls = match s.get("Smtp:Tls").unwrap_or_else(|| "starttls".to_owned()).as_str() {
+                    "none" => SmtpTls::None,
+                    "starttls" => SmtpTls::StartTls,
+                    "tls" => SmtpTls::Tls,
+                    other => bail!("Smtp:Tls phải là none, starttls hoặc tls (đang là `{other}`)"),
+                };
+                let from = s
+                    .get("Smtp:From")
+                    .filter(|v| !v.is_empty())
+                    .context("Smtp:Host đã đặt nhưng thiếu Smtp:From")?;
+                Some(SmtpConfig {
+                    host,
+                    port: s.get("Smtp:Port").and_then(|v| v.parse().ok()).unwrap_or(587),
+                    username: s.get("Smtp:Username").filter(|v| !v.is_empty()),
+                    password: s.get("Smtp:Password").filter(|v| !v.is_empty()),
+                    from,
+                    tls,
+                })
+            }
+        };
+        let channels = ChannelsConfig {
+            secret: channel_secret,
+            smtp,
+            public_url: s
+                .get("PublicUrl")
+                .filter(|v| !v.is_empty())
+                .map(|v| v.trim_end_matches('/').to_owned()),
+            rate_per_minute: s
+                .get("Channels:RatePerMinute")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(30)
+                .max(1),
+            allow_http: s.get("Channels:AllowHttp").is_some_and(|v| v == "true"),
+        };
+
         Ok(Self {
+            channels,
             address: s.get("Server:Address").unwrap_or_else(|| "0.0.0.0:5000".to_owned()),
             database_url: s
                 .get("ConnectionStrings:Postgres")

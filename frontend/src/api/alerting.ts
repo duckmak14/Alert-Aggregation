@@ -5,6 +5,7 @@ import axios, { fetcher, endpoints } from 'src/utils/axios';
 import type {
   Page,
   Route,
+  Channel,
   Summary,
   Silence,
   ApiToken,
@@ -26,6 +27,7 @@ import type {
   IncidentStatus,
   OncallSchedule,
   OncallOverride,
+  ChannelDelivery,
   IncidentDetails,
   CreatedApiToken,
   RouteTestResult,
@@ -345,6 +347,8 @@ export type RouteInput = {
   enabled: boolean;
   /** `[]` = không gửi Telegram. Tối đa 5, theo thứ tự. */
   destinationIds: string[];
+  /** `[]` = không gửi qua Email / Webhook. Tối đa 10. */
+  channelIds: string[];
   /** `null` = tắt. */
   ackTimeoutMinutes: number | null;
   /** `null` = tắt. */
@@ -424,6 +428,57 @@ export async function deleteDestination(id: string) {
 export async function testDestination(id: string) {
   const res = await axios.post<{ messageId: number }>(endpoints.destinations.test(id));
   return res.data;
+}
+
+// ----------------------------------------------------------------------
+// Kênh gửi ra ngoài: Email / Webhook.
+// ----------------------------------------------------------------------
+
+export function useChannels() {
+  const { data, isLoading, mutate } = useSWR<Channel[]>(endpoints.channels.list, fetcher, REFRESH);
+  return { channels: data ?? [], isLoading, mutate };
+}
+
+export type ChannelInput = {
+  name: string;
+  kind: 'email' | 'webhook';
+  /** email: `{ to: [...] }`; webhook: `{ url }`. */
+  config: { to?: string[]; url?: string };
+  /** `undefined` = giữ; `null` = xoá; chuỗi = đặt mới (chỉ webhook). */
+  secret?: string | null;
+  minSeverity: Severity;
+  enabled: boolean;
+};
+
+export async function saveChannel(id: string | null, input: Partial<ChannelInput>) {
+  const res = id
+    ? await axios.patch<Channel>(endpoints.channels.details(id), input)
+    : await axios.post<Channel>(endpoints.channels.list, input);
+  return res.data;
+}
+
+export async function deleteChannel(id: string) {
+  await axios.delete(endpoints.channels.details(id));
+}
+
+/** Gửi tin thử ngay; lỗi gửi trả về qua `message`. */
+export async function testChannel(id: string) {
+  const res = await axios.post<{ ok: boolean }>(endpoints.channels.test(id));
+  return res.data;
+}
+
+export async function retryChannelFailed(id: string) {
+  const res = await axios.post<{ requeued: number }>(endpoints.channels.retryFailed(id));
+  return res.data;
+}
+
+export function useGroupDeliveries(groupId: string) {
+  const { data, isLoading, mutate } = useSWR<ChannelDelivery[]>(
+    endpoints.channels.deliveries(groupId),
+    fetcher,
+    REFRESH
+  );
+  return { deliveries: data ?? [], isLoading, mutate };
 }
 
 // ----------------------------------------------------------------------

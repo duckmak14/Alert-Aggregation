@@ -2,6 +2,7 @@
 mod alertmanager;
 mod audit;
 mod auth;
+mod channels;
 mod config;
 mod db;
 mod error;
@@ -89,12 +90,25 @@ async fn main() -> anyhow::Result<()> {
         _ => tracing::info!("nút thao tác Telegram đang tắt (Telegram:Actions=false)"),
     }
 
+    // Gửi Email / Webhook: worker luôn chạy (không có việc thì nghỉ). Thiếu SMTP chỉ làm kênh email báo lỗi.
+    let channels = Arc::new(config.channels.clone());
+    channels::dispatch::spawn(channels::dispatch::Dispatcher {
+        pool: pool.clone(),
+        settings: channels.clone(),
+        http: channels::send::http_client()?,
+        limiter: channels::dispatch::Limiter::default(),
+    });
+    if channels.smtp.is_none() {
+        tracing::info!("chưa cấu hình SMTP (Smtp:Host): kênh email sẽ báo lỗi khi gửi");
+    }
+
     let state = state::AppState {
         pool,
         jwt: Arc::new(auth::Jwt::new(&config.jwt)),
         telegram,
         telegram_actions: config.telegram.actions,
         silences,
+        channels,
     };
 
     let listener = tokio::net::TcpListener::bind(&config.address)

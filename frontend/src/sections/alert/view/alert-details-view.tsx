@@ -25,7 +25,14 @@ import { RouterLink } from 'src/routes/components';
 import { fToNow, fDateTime } from 'src/utils/format-time';
 
 import { useAuthContext } from 'src/auth/hooks';
-import { errorMessage, useAlertGroup, unsilenceGroup, runGroupCommand, attachIncidentGroups } from 'src/api/alerting';
+import {
+  errorMessage,
+  useAlertGroup,
+  unsilenceGroup,
+  runGroupCommand,
+  useGroupDeliveries,
+  attachIncidentGroups,
+} from 'src/api/alerting';
 
 import Label from 'src/components/label';
 import Iconify from 'src/components/iconify';
@@ -37,7 +44,7 @@ import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 import { DeclareIncidentDialog, AttachToIncidentDialog } from 'src/sections/incident/incident-dialogs';
 import { suggestedSeverity, IncidentStatusLabel, IncidentSeverityLabel } from 'src/sections/incident/labels';
 
-import type { Alert, GroupCommand, GroupMessage } from 'src/types/alerting';
+import type { Alert, GroupCommand, GroupMessage, ChannelDelivery } from 'src/types/alerting';
 
 import { SilenceDialog } from '../silence-dialog';
 import { StatusLabel, SeverityLabel, formatMatcher, describeTimeline } from '../labels';
@@ -67,11 +74,28 @@ const MESSAGE_STATE: Record<GroupMessage['state'], { text: string; color: 'succe
   storm: { text: 'trong tin tóm tắt bão', color: 'warning' },
 };
 
+const DELIVERY_STATE: Record<
+  ChannelDelivery['status'],
+  { text: string; color: 'default' | 'success' | 'warning' | 'error' }
+> = {
+  pending: { text: 'đang chờ', color: 'warning' },
+  sent: { text: 'đã gửi', color: 'success' },
+  failed: { text: 'lỗi', color: 'error' },
+  skipped: { text: 'bỏ qua (kênh tắt)', color: 'default' },
+};
+
+const DELIVERY_EVENT: Record<ChannelDelivery['event'], string> = {
+  opened: 'mở',
+  severity_raised: 'tăng mức',
+  resolved: 'đã resolve',
+};
+
 export function AlertDetailsView({ id }: { id: string }) {
   const settings = useSettingsContext();
   const { user } = useAuthContext();
   const { enqueueSnackbar } = useSnackbar();
   const { group, isLoading, error, mutate } = useAlertGroup(id);
+  const { deliveries } = useGroupDeliveries(id);
   const [busy, setBusy] = useState<string | null>(null);
   const [snoozeAnchor, setSnoozeAnchor] = useState<HTMLElement | null>(null);
   const [note, setNote] = useState('');
@@ -441,6 +465,34 @@ export function AlertDetailsView({ id }: { id: string }) {
                       <Typography variant="caption" sx={{ color: 'error.main', wordBreak: 'break-word' }}>
                         {m.lastError}
                         {m.state === 'failed' && ` · thử lại ${fToNow(m.nextAttemptAt)}`}
+                      </Typography>
+                    )}
+                  </Stack>
+                ))}
+              </Stack>
+            </Card>
+          )}
+          {deliveries.length > 0 && (
+            <Card sx={{ mb: 3 }}>
+              <CardHeader title="Email / Webhook" />
+              <Stack spacing={1.5} sx={{ p: 2.5 }}>
+                {deliveries.map((d) => (
+                  <Stack key={d.id} spacing={0.5}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                      <Typography variant="subtitle2">{d.channel}</Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                        {DELIVERY_EVENT[d.event]}
+                      </Typography>
+                      <Label color={DELIVERY_STATE[d.status].color}>{DELIVERY_STATE[d.status].text}</Label>
+                    </Stack>
+                    {d.sentAt && (
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                        Gửi lúc {fDateTime(d.sentAt, 'dd/MM HH:mm:ss')}
+                      </Typography>
+                    )}
+                    {d.lastError && d.status !== 'sent' && (
+                      <Typography variant="caption" sx={{ color: 'error.main', wordBreak: 'break-word' }}>
+                        {d.lastError} · {d.attempts} lần thử
                       </Typography>
                     )}
                   </Stack>

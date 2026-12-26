@@ -66,6 +66,11 @@ export function useNavData() {
             icon: icon('solar:plain-2-bold-duotone'),
           },
           {
+            title: 'Kênh gửi',
+            path: paths.dashboard.channels,
+            icon: icon('solar:bell-bold-duotone'),
+          },
+          {
             title: 'Snapshots',
             path: paths.dashboard.snapshots,
             icon: icon('solar:inbox-in-bold-duotone'),

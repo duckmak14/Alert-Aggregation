@@ -78,3 +78,18 @@ kubectl -n alert-aggregation rollout status deploy/alert-web
 | `Telegram__Actions` | `"true"` | Nút Ack / Snooze / Resolve trong Telegram; chỉ người đã liên kết tài khoản bấm được |
 
 Destination (chat Telegram) và Route cấu hình trên web, lưu trong DB.
+
+## 5. Email và Webhook (tuỳ chọn)
+
+Kênh gửi ra ngoài được cấu hình trên web (Kênh gửi), lưu trong DB. Bảo mật: secret của Kênh được mã hoá bằng `Channels__Secret`.
+
+| Biến | Ý nghĩa |
+|---|---|
+| `Channels__Secret` | Bắt buộc từ 32 ký tự, lấy từ Secret (không để trong repo). Đổi giá trị này làm mất khả năng giải mã secret đã lưu |
+| `Smtp__Host`, `Smtp__Port` (587), `Smtp__Username`, `Smtp__Password`, `Smtp__From` | Máy chủ SMTP. Không đặt `Smtp__Host` thì kênh Email không gửi được (Webhook vẫn chạy) |
+| `Smtp__Tls` | `starttls` (mặc định) / `tls` / `none` (chỉ cho dev) |
+| `PublicUrl` | Gốc URL web (ví dụ `https://alert.example.internal`), dùng làm link trong thư và payload |
+| `Channels__RatePerMinute` | Mặc định 30 lần gửi / kênh / phút; vượt thì việc chờ, không tính là lỗi |
+| `Channels__AllowHttp` | Mặc định `false`: webhook phải dùng `https://` |
+
+**Egress:** pod `alert-api` cần ra được tới máy chủ SMTP (cổng 587 / 465) và tới các URL webhook. Nếu cluster có NetworkPolicy chặn egress, mở thêm rule này.
