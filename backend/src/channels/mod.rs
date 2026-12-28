@@ -1,4 +1,5 @@
-//! Gửi cảnh báo ra ngoài qua Email (SMTP) và Webhook. Xem `design/plans/outgoing-email-webhook.md`.
+//! Gửi theo sự kiện tới Destination loại Email (SMTP), Webhook và MS Teams. Xem `design/plans/destination-kinds.md`.
+//! Trong module này "kênh" là một Destination khác Telegram (Telegram có tin sống riêng, xem `messenger`).
 //!
 //! - Đường ghi (groups writer, đang giữ `groups::lock`) chỉ **xếp hàng**: [`enqueue`] ghi `channel_deliveries` trong cùng
 //!   transaction với sự kiện timeline. Không gọi mạng trong lock.
@@ -40,12 +41,12 @@ pub async fn enqueue(conn: &mut PgConnection, group_id: Uuid, kind: &str) -> sql
     };
     let inserted = if event == "resolved" {
         sqlx::query(
-            "INSERT INTO channel_deliveries (alert_group_id, channel_id, event) \
+            "INSERT INTO channel_deliveries (alert_group_id, destination_id, event) \
              SELECT g.id, c.id, 'resolved' FROM alert_groups g \
-             JOIN route_channels rc ON rc.route_id = g.route_id \
-             JOIN notification_channels c ON c.id = rc.channel_id AND c.enabled \
+             JOIN route_destinations rd ON rd.route_id = g.route_id \
+             JOIN destinations c ON c.id = rd.destination_id AND c.enabled AND c.kind <> 'telegram' \
              WHERE g.id = $1 AND EXISTS (SELECT 1 FROM channel_deliveries p \
-               WHERE p.alert_group_id = g.id AND p.channel_id = c.id AND p.event <> 'resolved')",
+               WHERE p.alert_group_id = g.id AND p.destination_id = c.id AND p.event <> 'resolved')",
         )
         .bind(group_id)
         .execute(&mut *conn)
@@ -56,13 +57,13 @@ pub async fn enqueue(conn: &mut PgConnection, group_id: Uuid, kind: &str) -> sql
         // `severity_raised` chưa gửi (chưa bị nhận) thì không thêm việc mới: nội dung dựng lúc gửi nên việc đang chờ đã
         // mang mức mới. Tránh hai tin liền nhau khi nhóm vừa tạo đã tăng mức trong cùng snapshot.
         sqlx::query(AssertSqlSafe(format!(
-            "INSERT INTO channel_deliveries (alert_group_id, channel_id, event) \
+            "INSERT INTO channel_deliveries (alert_group_id, destination_id, event) \
              SELECT g.id, c.id, $2 FROM alert_groups g \
-             JOIN route_channels rc ON rc.route_id = g.route_id \
-             JOIN notification_channels c ON c.id = rc.channel_id AND c.enabled \
+             JOIN route_destinations rd ON rd.route_id = g.route_id \
+             JOIN destinations c ON c.id = rd.destination_id AND c.enabled AND c.kind <> 'telegram' \
              WHERE g.id = $1 AND {SEVERITY_ALLOWED} \
                AND NOT EXISTS (SELECT 1 FROM channel_deliveries p \
-                 WHERE p.alert_group_id = g.id AND p.channel_id = c.id AND p.status = 'pending' \
+                 WHERE p.alert_group_id = g.id AND p.destination_id = c.id AND p.status = 'pending' \
                    AND p.event <> 'resolved' AND p.claimed_until IS NULL)"
         )))
         .bind(group_id)

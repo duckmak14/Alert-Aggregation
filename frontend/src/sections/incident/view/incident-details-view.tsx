@@ -872,7 +872,7 @@ function EditForm({ incident, onClose, onSubmit }: EditFormProps) {
           >
             <MenuItem value="">Không gửi</MenuItem>
             {destinations
-              .filter((d) => d.enabled || d.id === incident.destinationId)
+              .filter((d) => (d.enabled && d.kind === 'telegram') || d.id === incident.destinationId)
               .map((d) => (
                 <MenuItem key={d.id} value={d.id}>
                   {d.name}

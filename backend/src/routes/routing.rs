@@ -37,10 +37,6 @@ pub struct RouteDto {
     destination_ids: Vec<Uuid>,
     /// Tên các Destination, cùng thứ tự — Audit log ghi trường này thay cho id.
     destinations: Vec<String>,
-    /// Kênh Email / Webhook nhận tin, theo thứ tự chọn (không quan trọng, chỉ để hiện và ghi Audit).
-    channel_ids: Vec<Uuid>,
-    /// Tên các kênh, cùng thứ tự với `channel_ids`.
-    channels: Vec<String>,
     ack_timeout_minutes: Option<i32>,
     reminder_minutes: Option<i32>,
     /// Lịch trực của Route: tin gốc nhóm đang mở hiện người đang trực.
@@ -55,8 +51,6 @@ pub struct RouteDto {
 
 /// Số Destination tối đa cho một Route.
 const MAX_DESTINATIONS: usize = 5;
-/// Số kênh Email / Webhook tối đa cho một Route.
-const MAX_CHANNELS: usize = 10;
 
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group_by, r.reopen_window_minutes, \
@@ -65,10 +59,6 @@ const SELECT_ROUTE: &str = "SELECT r.id, r.name, r.position, r.matchers, r.group
                WHERE rd.route_id = r.id), '{}') AS destination_ids, \
      COALESCE((SELECT array_agg(d.name ORDER BY rd.position) FROM route_destinations rd \
                JOIN destinations d ON d.id = rd.destination_id WHERE rd.route_id = r.id), '{}') AS destinations, \
-     COALESCE((SELECT array_agg(rc.channel_id ORDER BY nc.name) FROM route_channels rc \
-               JOIN notification_channels nc ON nc.id = rc.channel_id WHERE rc.route_id = r.id), '{}') AS channel_ids, \
-     COALESCE((SELECT array_agg(nc.name ORDER BY nc.name) FROM route_channels rc \
-               JOIN notification_channels nc ON nc.id = rc.channel_id WHERE rc.route_id = r.id), '{}') AS channels, \
      r.oncall_schedule_id, r.escalation_policy_id, (SELECT COUNT(*) FROM alert_groups g WHERE g.route_id = r.id AND g.status <> 'resolved') AS open_groups \
      FROM routes r";
 
@@ -84,7 +74,7 @@ async fn fetch_one(conn: &mut PgConnection, id: Uuid, lock: bool) -> AppResult<R
 }
 
 /// Trường tính toán: không phải thay đổi của người dùng.
-const AUDIT_IGNORED: [&str; 4] = ["openGroups", "destinationIds", "channelIds", "attachedGroups"];
+const AUDIT_IGNORED: [&str; 3] = ["openGroups", "destinationIds", "attachedGroups"];
 
 pub async fn list(_user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<Vec<RouteDto>>> {
     let items = sqlx::query_as(AssertSqlSafe(format!(
@@ -104,10 +94,9 @@ pub struct RouteInput {
     group_by: Option<Vec<String>>,
     reopen_window_minutes: Option<i32>,
     enabled: Option<bool>,
-    /// Không gửi = giữ nguyên; `[]` = thôi gửi Telegram. Thứ tự = thứ tự Destination.
+    /// Không gửi = giữ nguyên; `[]` = thôi gửi. Thứ tự = thứ tự Destination (mọi loại, tối đa 5). Destination Telegram
+    /// mới gắn vào được gửi bù tin gốc cho nhóm đang mở; loại gửi theo sự kiện không gửi bù.
     destination_ids: Option<Vec<Uuid>>,
-    /// Không gửi = giữ nguyên; `[]` = thôi gửi qua kênh Email / Webhook. Kênh mới gắn vào không gửi bù nhóm đang mở.
-    channel_ids: Option<Vec<Uuid>>,
     /// Trường cũ (một Destination): gửi mà không kèm `destinationIds` → 400, để client cũ biết phải đổi.
     #[serde(default, deserialize_with = "double_option")]
     destination_id: Option<Option<Value>>,
@@ -139,12 +128,13 @@ fn requested_destinations(ids: Option<Vec<Uuid>>, legacy: &Option<Option<Value>>
 struct DestinationTarget {
     id: Uuid,
     name: String,
-    chat_id: i64,
+    /// `None`: Destination không phải Telegram.
+    chat_id: Option<i64>,
     message_thread_id: Option<i64>,
 }
 
 /// Kiểm danh sách Destination của Route (hàm thuần): tối đa [`MAX_DESTINATIONS`], không trùng, đều tồn tại, không hai
-/// Destination cùng chat + topic (mỗi nhóm sẽ có hai tin giống nhau trong một chat).
+/// Destination Telegram cùng chat + topic (mỗi nhóm sẽ có hai tin giống nhau trong một chat).
 fn validate_destinations(ids: &[Uuid], found: &[DestinationTarget]) -> Result<(), String> {
     if ids.len() > MAX_DESTINATIONS {
         return Err(format!("Một Route gửi tới tối đa {MAX_DESTINATIONS} Destination."));
@@ -160,7 +150,7 @@ fn validate_destinations(ids: &[Uuid], found: &[DestinationTarget]) -> Result<()
     for (i, a) in found.iter().enumerate() {
         if let Some(b) = found[..i]
             .iter()
-            .find(|b| b.chat_id == a.chat_id && b.message_thread_id == a.message_thread_id)
+            .find(|b| a.chat_id.is_some() && b.chat_id == a.chat_id && b.message_thread_id == a.message_thread_id)
         {
             return Err(format!(
                 "Destination {} và {} cùng chat / topic: mỗi nhóm sẽ có hai tin giống nhau.",
@@ -178,42 +168,6 @@ async fn check_destinations(conn: &mut PgConnection, ids: &[Uuid]) -> AppResult<
             .fetch_all(conn)
             .await?;
     validate_destinations(ids, &found).map_err(AppError::BadRequest)
-}
-
-/// Kiểm danh sách kênh Email / Webhook của Route: tối đa 10, không trùng, đều tồn tại.
-async fn check_channels(conn: &mut PgConnection, ids: &[Uuid]) -> AppResult<()> {
-    if ids.len() > MAX_CHANNELS {
-        return Err(AppError::BadRequest(format!(
-            "Một Route gửi tới tối đa {MAX_CHANNELS} kênh."
-        )));
-    }
-    for (i, id) in ids.iter().enumerate() {
-        if ids[..i].contains(id) {
-            return Err(AppError::BadRequest("Danh sách kênh bị trùng.".to_owned()));
-        }
-    }
-    let found: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notification_channels WHERE id = ANY($1)")
-        .bind(ids)
-        .fetch_one(conn)
-        .await?;
-    if found != ids.len() as i64 {
-        return Err(AppError::BadRequest("Không tìm thấy kênh.".to_owned()));
-    }
-    Ok(())
-}
-
-/// Ghi lại danh sách kênh của Route.
-async fn save_channels(conn: &mut PgConnection, route_id: Uuid, ids: &[Uuid]) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM route_channels WHERE route_id = $1")
-        .bind(route_id)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("INSERT INTO route_channels (route_id, channel_id) SELECT $1, unnest($2::uuid[])")
-        .bind(route_id)
-        .bind(ids)
-        .execute(&mut *conn)
-        .await?;
-    Ok(())
 }
 
 /// Ghi lại danh sách Destination của Route theo thứ tự.
@@ -322,7 +276,6 @@ pub async fn create(
         ));
     }
     let destination_ids = requested_destinations(body.destination_ids, &body.destination_id)?.unwrap_or_default();
-    let body_channel_ids = body.channel_ids;
     let schedule_id = body.oncall_schedule_id.flatten();
     check_schedule(&state, schedule_id).await?;
     let policy_id = body.escalation_policy_id.flatten();
@@ -353,9 +306,6 @@ pub async fn create(
     .await?;
     // Route mới chưa có nhóm nào: không cần gửi bù.
     save_destinations(&mut tx, id, &destination_ids).await?;
-    let channel_ids = body_channel_ids.unwrap_or_default();
-    check_channels(&mut tx, &channel_ids).await?;
-    save_channels(&mut tx, id, &channel_ids).await?;
     let route = fetch_one(&mut tx, id, false).await?;
     let entry = Entry::user(&user, "route.create", "route", id, &route.name).changes(audit::diff(
         None,
@@ -437,11 +387,6 @@ pub async fn update(
     .await?;
     if destination_changed {
         save_destinations(&mut tx, id, &destination_ids).await?;
-    }
-    let channel_ids = body.channel_ids.unwrap_or_else(|| current.channel_ids.clone());
-    check_channels(&mut tx, &channel_ids).await?;
-    if channel_ids != current.channel_ids {
-        save_channels(&mut tx, id, &channel_ids).await?;
     }
     // Bỏ Destination: tin đã gửi ở đó vẫn được cập nhật tới khi nhóm resolve. Thêm: nhóm đang mở chưa có tin ở
     // Destination mới được gửi bù tin gốc.
@@ -527,7 +472,7 @@ mod tests {
         DestinationTarget {
             id: Uuid::from_u128(n),
             name: format!("D{n}"),
-            chat_id: chat,
+            chat_id: Some(chat),
             message_thread_id: thread,
         }
     }
@@ -555,5 +500,11 @@ mod tests {
         let same = [dest(1, -1, Some(5)), dest(2, -1, Some(5))];
         let ids = [Uuid::from_u128(1), Uuid::from_u128(2)];
         assert!(validate_destinations(&ids, &same).unwrap_err().contains("D1 và D2"));
+        // Hai Destination không phải Telegram (không có chat) không bị coi là trùng chat.
+        let mut email = dest(1, 0, None);
+        email.chat_id = None;
+        let mut hook = dest(2, 0, None);
+        hook.chat_id = None;
+        assert_eq!(validate_destinations(&ids, &[email, hook]), Ok(()));
     }
 }

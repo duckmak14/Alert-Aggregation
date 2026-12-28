@@ -184,32 +184,15 @@ export type Integration = {
   silenceSyncError: string | null;
 };
 
-/** Kênh gửi ra ngoài: email (SMTP) hoặc webhook. Secret không bao giờ trả về; chỉ có `hasSecret`. */
-export type ChannelKind = 'email' | 'webhook';
+/** Loại Destination. Telegram có tin sống (sửa tin, nút bấm, tóm tắt bão, Incident); các loại khác gửi theo sự kiện. */
+export type DestinationKind = 'telegram' | 'email' | 'webhook' | 'msteams';
 
-export type Channel = {
-  id: string;
-  name: string;
-  kind: ChannelKind;
-  /** email: `{ to: [...] }`; webhook: `{ url }`. */
-  config: { to?: string[]; url?: string };
-  hasSecret: boolean;
-  /** Mức tối thiểu: nhóm thấp hơn không được gửi qua kênh này. */
-  minSeverity: Severity;
-  enabled: boolean;
-  createdAt: string;
-  updatedAt: string;
-  /** Tên các Route gửi tới kênh. */
-  routes: string[];
-  /** Số việc gửi đã thất bại và chưa được gửi lại. */
-  failedDeliveries: number;
-  lastError: string | null;
-};
-
-export type ChannelDelivery = {
+/** Lần gửi theo sự kiện (Email / Webhook / MS Teams) của một nhóm. */
+export type DestinationDelivery = {
   id: number;
-  channel: string;
-  kind: ChannelKind;
+  destinationId: string;
+  destination: string;
+  kind: DestinationKind;
   event: 'opened' | 'severity_raised' | 'resolved';
   status: 'pending' | 'sent' | 'failed' | 'skipped';
   attempts: number;
@@ -234,10 +217,6 @@ export type Route = {
   destinationIds: string[];
   /** Tên các Destination, cùng thứ tự. */
   destinations: string[];
-  /** Kênh Email / Webhook nhận tin (tối đa 10). */
-  channelIds: string[];
-  /** Tên các kênh, cùng thứ tự với `channelIds`. */
-  channels: string[];
   /** Chỉ có trong trả lời PATCH khi vừa thêm Destination: số nhóm đang mở được gửi bù tin gốc. */
   attachedGroups?: number;
   /** `null` = tắt. */
@@ -289,8 +268,14 @@ export type CreatedApiToken = ApiToken & { token: string };
 export type Destination = {
   id: string;
   name: string;
-  chatId: number;
+  kind: DestinationKind;
+  /** Chỉ Telegram. */
+  chatId: number | null;
   messageThreadId: number | null;
+  /** Chỉ Admin nhận (người dùng thường: `null`). email: `{ to }`; webhook: `{ url }`; loại khác: `{}`. */
+  config: { to?: string[]; url?: string } | null;
+  /** Có secret đã lưu: HMAC (webhook) hoặc URL flow (msteams). Giá trị không bao giờ trả về. */
+  hasSecret: boolean;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -300,8 +285,11 @@ export type Destination = {
   stormThreshold: number;
   stormWindowMinutes: number;
   activeStorm: { id: number; startedAt: string; groupCount: number } | null;
-  /** Nhóm có mức thấp hơn không có tin gốc trên Destination. `info` = gửi tất cả. */
+  /** Nhóm có mức thấp hơn không được gửi tới Destination. `info` = gửi tất cả. */
   minSeverity: Severity;
+  /** Loại gửi theo sự kiện: số lần gửi thất bại chưa gửi lại, và lỗi gần nhất. */
+  failedDeliveries: number;
+  lastError: string | null;
   /** Chỉ có trong trả lời PATCH khi vừa hạ minSeverity: số nhóm đang mở được gửi bù tin gốc. */
   attachedGroups?: number;
 };

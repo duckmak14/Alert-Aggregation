@@ -107,7 +107,7 @@ pub async fn mark_dirty(conn: &mut PgConnection, incident_id: Uuid, entry_id: Op
             "INSERT INTO incident_messages (incident_id, destination_id, chat_id, message_thread_id, last_event_id_sent) \
              SELECT i.id, d.id, d.chat_id, d.message_thread_id, \
                     COALESCE($2, (SELECT MAX(e.id) FROM incident_events e WHERE e.incident_id = i.id), 0) \
-             FROM incidents i JOIN destinations d ON d.id = i.destination_id AND d.enabled \
+             FROM incidents i JOIN destinations d ON d.id = i.destination_id AND d.enabled AND d.kind = 'telegram' \
              WHERE i.id = $1 \
              ON CONFLICT (incident_id, destination_id) DO NOTHING",
         )

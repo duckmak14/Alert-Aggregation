@@ -1,7 +1,6 @@
 mod alert_groups;
 mod audit_log;
 mod auth;
-pub mod channels;
 pub mod destinations;
 mod escalation;
 pub(crate) mod incidents;
@@ -50,7 +49,7 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
         .route("/alert-groups", get(alert_groups::list))
         .route("/alert-groups/summary", get(alert_groups::summary))
         .route("/alert-groups/{id}", get(alert_groups::details))
-        .route("/alert-groups/{id}/deliveries", get(channels::group_deliveries))
+        .route("/alert-groups/{id}/deliveries", get(destinations::group_deliveries))
         .route("/alert-groups/{id}/silence", post(silences::silence))
         .route("/alert-groups/{id}/unsilence", post(silences::unsilence))
         .route("/alert-groups/{id}/{action}", post(alert_groups::command))
@@ -76,10 +75,7 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
             patch(destinations::update).delete(destinations::remove),
         )
         .route("/destinations/{id}/test", post(destinations::test))
-        .route("/channels", get(channels::list).post(channels::create))
-        .route("/channels/{id}", patch(channels::update).delete(channels::remove))
-        .route("/channels/{id}/test", post(channels::test))
-        .route("/channels/{id}/retry-failed", post(channels::retry_failed))
+        .route("/destinations/{id}/retry-failed", post(destinations::retry_failed))
         .route("/oncall/schedules", get(oncall::list).post(oncall::create))
         .route("/oncall/schedules/{id}", patch(oncall::update).delete(oncall::remove))
         .route("/oncall/schedules/{id}/shifts", get(oncall::shifts))

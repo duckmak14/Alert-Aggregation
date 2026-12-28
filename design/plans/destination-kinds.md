@@ -1,6 +1,6 @@
 # Destination nhiều loại: Telegram, Email, Webhook, MS Teams
 
-Trạng thái: **chờ duyệt** (28/12/2026). Thay cho mô hình "Kênh gửi" riêng của `outgoing-email-webhook.md` (PR #43).
+Trạng thái: **đã duyệt, dùng mặc định R1–R5** (28/12/2026). Code trên nhánh `feat/destination-kinds`. Thay cho mô hình "Kênh gửi" riêng của `outgoing-email-webhook.md` (PR #43).
 
 ## 1. Mục tiêu
 Người dùng chỉ thấy **một khái niệm Destination**. Khi tạo, họ chọn loại: Telegram, Email, Webhook hoặc MS Teams.

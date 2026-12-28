@@ -1,4 +1,5 @@
-//! Dựng nội dung tin và gửi: webhook (HTTP POST có chữ ký HMAC) và email (SMTP, lettre).
+//! Dựng nội dung tin và gửi: webhook (HTTP POST có chữ ký HMAC), email (SMTP, lettre) và MS Teams (Adaptive Card POST
+//! tới URL của flow Workflows).
 //! Lỗi được phân loại `Fatal` (cấu hình sai, dừng thử) / `Transient` (mạng, 5xx, 429: thử lại). Không log URL, secret,
 //! mật khẩu SMTP.
 use crate::channels::crypto;
@@ -50,6 +51,8 @@ pub struct Message {
     pub text: String,
     pub html: String,
     pub json: Value,
+    /// Tin MS Teams: Adaptive Card bọc theo định dạng flow Workflows nhận.
+    pub teams: Value,
 }
 
 fn event_label(event: &str) -> &'static str {
@@ -112,12 +115,62 @@ pub fn build(group: &GroupInfo, event: &str, public_url: Option<&str>, at: DateT
             "url": url,
         },
     });
+    let teams = teams_card(
+        &subject,
+        &[
+            ("Sự kiện", label.to_owned()),
+            ("Mức", severity.clone()),
+            ("Trạng thái", group.status.clone()),
+            ("Route", route.to_owned()),
+            ("Người nhận xử lý", owner.to_owned()),
+            ("Alert đang firing", group.firing_count.to_string()),
+        ],
+        card_color(event, &group.severity),
+        url.as_deref(),
+    );
     Message {
         subject,
         text,
         html,
         json,
+        teams,
     }
+}
+
+/// Màu tiêu đề card: resolve = xanh, critical = đỏ, warning = vàng.
+fn card_color(event: &str, severity: &str) -> &'static str {
+    match (event, severity) {
+        ("resolved", _) => "Good",
+        (_, "critical") => "Attention",
+        (_, "warning") => "Warning",
+        _ => "Default",
+    }
+}
+
+/// Adaptive Card 1.4 bọc trong `{ type: message, attachments: [...] }` (định dạng mẫu "Post to a channel when a webhook
+/// request is received" của Workflows). Có `url` thì thêm nút mở nhóm trên web; không có nút gọi ngược.
+fn teams_card(title: &str, facts: &[(&str, String)], color: &str, url: Option<&str>) -> Value {
+    let facts: Vec<Value> = facts.iter().map(|(k, v)| json!({ "title": k, "value": v })).collect();
+    let actions: Vec<Value> = url
+        .map(|u| vec![json!({ "type": "Action.OpenUrl", "title": "Xem trên Alert Aggregation", "url": u })])
+        .unwrap_or_default();
+    json!({
+        "type": "message",
+        "attachments": [{
+            "contentType": "application/vnd.microsoft.card.adaptive",
+            "contentUrl": null,
+            "content": {
+                "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                "type": "AdaptiveCard",
+                "version": "1.4",
+                "body": [
+                    { "type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": true, "color": color },
+                    { "type": "FactSet", "facts": facts },
+                ],
+                "actions": actions,
+            },
+        }],
+    })
 }
 
 /// HMAC-SHA256 dạng hex. Dùng chung cho chữ ký webhook và test.
@@ -129,7 +182,17 @@ fn hmac_hex(key: &[u8], parts: &[&[u8]]) -> String {
     mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Gửi tin tới một kênh theo loại của nó. `secret_blob`: secret đã mã hoá (chỉ webhook). Dùng chung cho worker và gửi thử.
+/// Giải mã `secret_enc` bằng `Channels:Secret`.
+fn open_secret(settings: &ChannelsConfig, blob: &[u8]) -> Result<Vec<u8>, SendError> {
+    let master = settings
+        .secret
+        .as_deref()
+        .ok_or_else(|| SendError::Fatal("chưa cấu hình Channels:Secret nên không giải mã được secret".to_owned()))?;
+    crypto::decrypt(&crypto::key_from(master), blob).map_err(|e| SendError::Fatal(e.to_string()))
+}
+
+/// Gửi tin tới một Destination theo loại của nó. `secret_blob`: `secret_enc` đã mã hoá (HMAC của webhook, URL của
+/// MS Teams). Dùng chung cho worker và gửi thử.
 pub async fn to_channel(
     settings: &ChannelsConfig,
     http: &reqwest::Client,
@@ -156,18 +219,14 @@ pub async fn to_channel(
                 .get("url")
                 .and_then(Value::as_str)
                 .ok_or_else(|| SendError::Fatal("kênh thiếu URL".to_owned()))?;
-            let key = match secret_blob {
-                None => None,
-                Some(blob) => {
-                    let master = settings.secret.as_deref().ok_or_else(|| {
-                        SendError::Fatal("chưa cấu hình Channels:Secret nên không giải mã được secret".to_owned())
-                    })?;
-                    let plain = crypto::decrypt(&crypto::key_from(master), blob)
-                        .map_err(|e| SendError::Fatal(e.to_string()))?;
-                    Some(plain)
-                }
-            };
+            let key = secret_blob.map(|blob| open_secret(settings, blob)).transpose()?;
             send_webhook(http, url, key.as_deref(), &message.json).await
+        }
+        "msteams" => {
+            let blob = secret_blob.ok_or_else(|| SendError::Fatal("Destination thiếu URL flow Teams".to_owned()))?;
+            let url = String::from_utf8(open_secret(settings, blob)?)
+                .map_err(|_| SendError::Fatal("URL flow Teams hỏng".to_owned()))?;
+            send_webhook(http, &url, None, &message.teams).await
         }
         other => Err(SendError::Fatal(format!("loại kênh không hỗ trợ: {other}"))),
     }
@@ -307,5 +366,28 @@ mod tests {
         assert!(msg.text.contains("(chưa cấu hình PublicUrl)"));
         assert!(msg.json["group"]["url"].is_null());
         assert_eq!(msg.json["event"], "resolved");
+        // Teams: không có PublicUrl thì không có nút, resolve thì màu xanh.
+        let card = &msg.teams["attachments"][0]["content"];
+        assert_eq!(card["actions"].as_array().map(Vec::len), Some(0));
+        assert_eq!(card["body"][0]["color"], "Good");
+    }
+
+    #[test]
+    fn teams_card_has_facts_and_open_button() {
+        let at = DateTime::<Utc>::from_timestamp(0, 0).unwrap();
+        let msg = build(&group(), "opened", Some("https://aa.example"), at);
+        assert_eq!(msg.teams["type"], "message");
+        let attachment = &msg.teams["attachments"][0];
+        assert_eq!(attachment["contentType"], "application/vnd.microsoft.card.adaptive");
+        let card = &attachment["content"];
+        assert_eq!(card["type"], "AdaptiveCard");
+        assert_eq!(card["body"][0]["text"], "[CRITICAL] #42 Disk <full> — mở");
+        assert_eq!(card["body"][0]["color"], "Attention");
+        assert_eq!(card["body"][1]["facts"][5]["value"], "3");
+        assert_eq!(card["actions"][0]["type"], "Action.OpenUrl");
+        assert_eq!(
+            card["actions"][0]["url"],
+            "https://aa.example/dashboard/alerts/00000000-0000-0000-0000-000000000007"
+        );
     }
 }
