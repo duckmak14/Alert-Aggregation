@@ -184,6 +184,40 @@ export type Integration = {
   silenceSyncError: string | null;
 };
 
+/** Kênh gửi ra ngoài: email (SMTP) hoặc webhook. Secret không bao giờ trả về; chỉ có `hasSecret`. */
+export type ChannelKind = 'email' | 'webhook';
+
+export type Channel = {
+  id: string;
+  name: string;
+  kind: ChannelKind;
+  /** email: `{ to: [...] }`; webhook: `{ url }`. */
+  config: { to?: string[]; url?: string };
+  hasSecret: boolean;
+  /** Mức tối thiểu: nhóm thấp hơn không được gửi qua kênh này. */
+  minSeverity: Severity;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** Tên các Route gửi tới kênh. */
+  routes: string[];
+  /** Số việc gửi đã thất bại và chưa được gửi lại. */
+  failedDeliveries: number;
+  lastError: string | null;
+};
+
+export type ChannelDelivery = {
+  id: number;
+  channel: string;
+  kind: ChannelKind;
+  event: 'opened' | 'severity_raised' | 'resolved';
+  status: 'pending' | 'sent' | 'failed' | 'skipped';
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+  sentAt: string | null;
+};
+
 export type Route = {
   id: string;
   name: string;
@@ -200,6 +234,10 @@ export type Route = {
   destinationIds: string[];
   /** Tên các Destination, cùng thứ tự. */
   destinations: string[];
+  /** Kênh Email / Webhook nhận tin (tối đa 10). */
+  channelIds: string[];
+  /** Tên các kênh, cùng thứ tự với `channelIds`. */
+  channels: string[];
   /** Chỉ có trong trả lời PATCH khi vừa thêm Destination: số nhóm đang mở được gửi bù tin gốc. */
   attachedGroups?: number;
   /** `null` = tắt. */

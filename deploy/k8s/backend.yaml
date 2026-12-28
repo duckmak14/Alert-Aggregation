@@ -58,6 +58,12 @@ spec:
             # Nút Ack / Snooze / Resolve trong Telegram (chỉ người đã liên kết tài khoản bấm được).
             - name: Telegram__Actions
               value: "true"
+            # Email / Webhook: link trong thư và payload trỏ về web (NodePort 30501).
+            - name: PublicUrl
+              value: http://172.16.66.98:30501
+            # Bí mật và SMTP đặt trong Secret alert-api (envFrom ở trên), xem deploy/README.md mục 5:
+            # Channels__Secret, Smtp__Host, Smtp__Port, Smtp__Username, Smtp__Password, Smtp__From, Smtp__Tls.
+            # Không có Smtp__Host thì kênh email báo lỗi khi gửi, webhook vẫn chạy.
           readinessProbe:
             httpGet:
               path: /healthz

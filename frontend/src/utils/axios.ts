@@ -123,4 +123,11 @@ export const endpoints = {
     details: (id: string) => `/api/destinations/${id}`,
     test: (id: string) => `/api/destinations/${id}/test`,
   },
+  channels: {
+    list: '/api/channels',
+    details: (id: string) => `/api/channels/${id}`,
+    test: (id: string) => `/api/channels/${id}/test`,
+    retryFailed: (id: string) => `/api/channels/${id}/retry-failed`,
+    deliveries: (groupId: string) => `/api/alert-groups/${groupId}/deliveries`,
+  },
 };

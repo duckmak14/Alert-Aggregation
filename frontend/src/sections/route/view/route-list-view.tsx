@@ -31,6 +31,7 @@ import {
   testRoute,
   useRoutes,
   deleteRoute,
+  useChannels,
   errorMessage,
   parseLabelLines,
   useDestinations,
@@ -45,7 +46,7 @@ import { ConfirmDialog } from 'src/components/custom-dialog';
 import { useSettingsContext } from 'src/components/settings';
 import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
-import type { Route, Destination, RouteTestResult } from 'src/types/alerting';
+import type { Route, Channel, Destination, RouteTestResult } from 'src/types/alerting';
 
 // ----------------------------------------------------------------------
 
@@ -58,6 +59,8 @@ type FormState = {
   enabled: boolean;
   /** '' = không gửi Telegram. */
   destinationIds: string[];
+  /** [] = không gửi qua Email / Webhook. */
+  channelIds: string[];
   /** '' = tắt. */
   ackTimeoutMinutes: string;
   /** '' = tắt. */
@@ -73,6 +76,7 @@ const optionalMinutes = (value: string) => (value.trim() === '' ? null : Number(
 
 /** Khớp giới hạn của backend. */
 const MAX_DESTINATIONS = 5;
+const MAX_CHANNELS = 10;
 
 const EMPTY: FormState = {
   name: '',
@@ -82,6 +86,7 @@ const EMPTY: FormState = {
   reopenWindowMinutes: '60',
   enabled: true,
   destinationIds: [],
+  channelIds: [],
   ackTimeoutMinutes: '',
   reminderMinutes: '',
   oncallScheduleId: '',
@@ -115,6 +120,7 @@ export function RouteListView() {
   const { enqueueSnackbar } = useSnackbar();
   const { routes, isLoading, mutate } = useRoutes();
   const { destinations } = useDestinations();
+  const { channels } = useChannels();
   const { schedules } = useOncallSchedules();
   const { policies } = useEscalationPolicies();
 
@@ -136,6 +142,7 @@ export function RouteListView() {
             reopenWindowMinutes: String(row.reopenWindowMinutes),
             enabled: row.enabled,
             destinationIds: row.destinationIds,
+            channelIds: row.channelIds,
             ackTimeoutMinutes: row.ackTimeoutMinutes === null ? '' : String(row.ackTimeoutMinutes),
             reminderMinutes: row.reminderMinutes === null ? '' : String(row.reminderMinutes),
             oncallScheduleId: row.oncallScheduleId ?? '',
@@ -156,6 +163,7 @@ export function RouteListView() {
         reopenWindowMinutes: Number(form.reopenWindowMinutes) || 0,
         enabled: form.enabled,
         destinationIds: form.destinationIds,
+        channelIds: form.channelIds,
         ackTimeoutMinutes: optionalMinutes(form.ackTimeoutMinutes),
         reminderMinutes: optionalMinutes(form.reminderMinutes),
         oncallScheduleId: form.oncallScheduleId || null,
@@ -234,6 +242,12 @@ export function RouteListView() {
       headerName: 'Telegram',
       width: 160,
       renderCell: ({ row }) => (row.destinations.length ? row.destinations.join(', ') : '—'),
+    },
+    {
+      field: 'channels',
+      headerName: 'Email / Webhook',
+      width: 170,
+      renderCell: ({ row }) => (row.channels.length ? row.channels.join(', ') : '—'),
     },
     ...(CONFIG.showOncallSchedules
       ? [
@@ -362,6 +376,25 @@ export function RouteListView() {
                   label="Gửi Telegram tới"
                   placeholder={form.destinationIds.length ? '' : 'Không gửi'}
                   helperText={`Tối đa ${MAX_DESTINATIONS} chat, mỗi chat có tin riêng. Thêm Destination thì nhóm đang mở được gửi bù tin; bỏ ra thì tin đã gửi ở đó vẫn được cập nhật tới khi xử lý xong. Destination đầu tiên là mặc định khi khai báo Incident.`}
+                />
+              )}
+            />
+            <Autocomplete
+              multiple
+              options={channels}
+              value={form.channelIds
+                .map((id) => channels.find((c) => c.id === id))
+                .filter((c): c is Channel => !!c)}
+              onChange={(_, value) => setForm({ ...form, channelIds: value.map((c) => c.id) })}
+              getOptionLabel={(c) => (c.enabled ? `${c.name} (${c.kind === 'email' ? 'email' : 'webhook'})` : `${c.name} (tắt)`)}
+              getOptionDisabled={(c) => form.channelIds.length >= MAX_CHANNELS && !form.channelIds.includes(c.id)}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label="Gửi email / webhook tới"
+                  placeholder={form.channelIds.length ? '' : 'Không gửi'}
+                  helperText={`Tối đa ${MAX_CHANNELS} kênh. Kênh gắn vào chỉ nhận cảnh báo mới từ lúc gắn; nhóm đang mở không được gửi bù.`}
                 />
               )}
             />

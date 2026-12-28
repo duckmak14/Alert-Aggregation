@@ -55,6 +55,8 @@ pub async fn timeline(
     .await?;
     // Mọi sự kiện đều có thể đổi nội dung tin gốc trên Telegram.
     messenger::mark_dirty(conn, group_id, Some(entry_id)).await?;
+    // Email / Webhook: chỉ xếp hàng (cùng transaction), việc gửi do worker channels::dispatch làm ngoài lock.
+    crate::channels::enqueue(conn, group_id, kind).await?;
     Ok(entry_id)
 }
 
