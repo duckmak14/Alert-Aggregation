@@ -104,6 +104,9 @@ Xếp hàng nằm trong groups writer, dưới `groups::lock`, ngay chỗ `messe
    (tránh gửi "resolved" cho nhóm mà kênh chưa từng được báo).
 5. Kênh bị tắt / xoá sau khi đã xếp hàng: bản ghi `pending` của kênh đó bị bỏ qua (dispatcher kiểm `enabled` trước khi gửi).
 6. Nhóm đã resolved mà alert mở lại (reopen): tạo `opened` lại, như Destination hiện tại.
+7. Kênh còn một việc `opened` / `severity_raised` **chưa gửi** (chưa bị worker nhận) của nhóm thì không thêm việc mở / tăng
+   mức mới: nội dung dựng lúc gửi nên việc đang chờ đã mang mức hiện tại. Tránh hai tin liền nhau khi nhóm vừa tạo ở
+   `warning` đã được alert `critical` nâng mức trong cùng snapshot.
 
 Gửi lỗi (`failed`) không chặn các sự kiện sau: mỗi `channel_deliveries` là một việc độc lập.
 
@@ -209,7 +212,7 @@ Thiếu `Smtp__Host` thì kênh email không gửi được: `test` báo rõ "ch
 
 | # | Câu hỏi | Mặc định đề xuất |
 |---|---|---|
-| Q1 | Sự kiện nào gửi? | **Mở, tăng mức, resolve**. Không gửi reopen / ack / snooze / Incident |
+| Q1 | Sự kiện nào gửi? | **Mở (gồm reopen, xem mục 4 quy tắc 6), tăng mức, resolve**. Không gửi ack / snooze / Incident. Chốt 28/12/2026: reopen vẫn gửi như mở mới |
 | Q2 | Mức tối thiểu theo kênh? | **Có, một ngưỡng `min_severity` như Destination** |
 | Q3 | Khi có bão alert (hàng trăm nhóm cùng lúc)? | **Giới hạn 30 thư/webhook mỗi kênh mỗi phút, phần dư ở trạng thái pending chờ**. Tin tóm tắt bão để sau |
 | Q4 | Lưu secret webhook? | **Mã hoá AES-GCM bằng `Channels__Secret`** (thêm crate `aes-gcm`); không trả ra API |

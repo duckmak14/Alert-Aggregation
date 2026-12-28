@@ -92,4 +92,17 @@ Kênh gửi ra ngoài được cấu hình trên web (Kênh gửi), lưu trong D
 | `Channels__RatePerMinute` | Mặc định 30 lần gửi / kênh / phút; vượt thì việc chờ, không tính là lỗi |
 | `Channels__AllowHttp` | Mặc định `false`: webhook phải dùng `https://` |
 
+`PublicUrl` đã đặt trong `deploy/k8s/backend.yaml` (`http://172.16.66.98:30501`). Các biến còn lại thêm vào Secret
+`alert-api` có sẵn (không để trong repo), rồi restart:
+
+```bash
+kubectl -n alert-aggregation patch secret alert-api --type merge -p "{\"stringData\":{
+  \"Channels__Secret\":\"$(openssl rand -hex 32)\",
+  \"Smtp__Host\":\"<máy chủ SMTP>\", \"Smtp__Port\":\"587\", \"Smtp__Tls\":\"starttls\",
+  \"Smtp__Username\":\"<tài khoản>\", \"Smtp__Password\":\"<mật khẩu>\", \"Smtp__From\":\"Alert Aggregation <alert@...>\"}}"
+kubectl -n alert-aggregation rollout restart deploy/alert-api
+```
+
+Chỉ dùng webhook thì chỉ cần `Channels__Secret` (và cũng chỉ khi webhook có secret ký HMAC).
+
 **Egress:** pod `alert-api` cần ra được tới máy chủ SMTP (cổng 587 / 465) và tới các URL webhook. Nếu cluster có NetworkPolicy chặn egress, mở thêm rule này.

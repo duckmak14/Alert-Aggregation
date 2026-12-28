@@ -30,7 +30,8 @@ pub fn event_of(kind: &str) -> Option<&'static str> {
 
 /// Xếp hàng gửi cho một sự kiện timeline của nhóm. Gọi dưới `groups::lock`, trong cùng transaction với sự kiện.
 ///
-/// - `opened` / `severity_raised`: mọi kênh đang bật của Route, mức nhóm đạt `min_severity` của kênh.
+/// - `opened` / `severity_raised`: mọi kênh đang bật của Route, mức nhóm đạt `min_severity` của kênh, trừ kênh còn việc
+///   `opened` / `severity_raised` chưa gửi của nhóm (việc đó sẽ mang mức hiện tại).
 /// - `resolved`: chỉ kênh đã từng nhận `opened` hoặc `severity_raised` của nhóm (không báo "đã xử lý" cho kênh chưa
 ///   từng được báo "mở").
 pub async fn enqueue(conn: &mut PgConnection, group_id: Uuid, kind: &str) -> sqlx::Result<()> {
@@ -51,13 +52,18 @@ pub async fn enqueue(conn: &mut PgConnection, group_id: Uuid, kind: &str) -> sql
         .await?
         .rows_affected()
     } else {
-        // Ghép với hằng số SEVERITY_ALLOWED; giá trị sự kiện đi qua `bind`.
+        // Ghép với hằng số SEVERITY_ALLOWED; giá trị sự kiện đi qua `bind`. Kênh còn một việc `opened` /
+        // `severity_raised` chưa gửi (chưa bị nhận) thì không thêm việc mới: nội dung dựng lúc gửi nên việc đang chờ đã
+        // mang mức mới. Tránh hai tin liền nhau khi nhóm vừa tạo đã tăng mức trong cùng snapshot.
         sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO channel_deliveries (alert_group_id, channel_id, event) \
              SELECT g.id, c.id, $2 FROM alert_groups g \
              JOIN route_channels rc ON rc.route_id = g.route_id \
              JOIN notification_channels c ON c.id = rc.channel_id AND c.enabled \
-             WHERE g.id = $1 AND {SEVERITY_ALLOWED}"
+             WHERE g.id = $1 AND {SEVERITY_ALLOWED} \
+               AND NOT EXISTS (SELECT 1 FROM channel_deliveries p \
+                 WHERE p.alert_group_id = g.id AND p.channel_id = c.id AND p.status = 'pending' \
+                   AND p.event <> 'resolved' AND p.claimed_until IS NULL)"
         )))
         .bind(group_id)
         .bind(event)

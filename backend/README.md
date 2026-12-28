@@ -49,7 +49,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
 | POST | `/api/integrations/{id}/test-alertmanager` | Admin, gọi `GET /api/v2/status` → `{ version, cluster, uptime }`, lỗi → 502 |
-| GET / POST | `/api/routes` | Admin để tạo; trường `destinationIds` (danh sách theo thứ tự, tối đa 5, `[]` = không gửi Telegram; hai Destination cùng chat + topic → 400; trường cũ `destinationId` gửi một mình → 400), trả thêm `destinations` (tên), `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn), `escalationPolicyId` (`null` = không escalation; có thì không chạy Reminder) |
+| GET / POST | `/api/routes` | Admin để tạo; trường `destinationIds` (danh sách theo thứ tự, tối đa 5, `[]` = không gửi Telegram; hai Destination cùng chat + topic → 400; trường cũ `destinationId` gửi một mình → 400), trả thêm `destinations` (tên), `ackTimeoutMinutes`, `reminderMinutes` (có thể `null` = tắt), `oncallScheduleId` (lịch trực, `null` = không gắn), `escalationPolicyId` (`null` = không escalation; có thì không chạy Reminder), `channelIds` (kênh Email / Webhook, tối đa 10, `[]` = không gửi; trả thêm `channels` là tên) |
 | PATCH / DELETE | `/api/routes/{id}` | Admin; Route mặc định không xoá được. Thêm Destination vào `destinationIds` → gửi bù tin gốc cho nhóm đang mở chưa có tin ở đó, trả `attachedGroups`; bỏ Destination → tin đã gửi vẫn được cập nhật |
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
@@ -57,6 +57,10 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | GET / POST | `/api/destinations` | GET khi đăng nhập; POST (Admin) `{ name, chatId, messageThreadId?, enabled?, stormThreshold?, stormWindowMinutes?, minSeverity? }` (`minSeverity`: `info` mặc định \| `warning` \| `critical` — nhóm thấp hơn không có tin gốc); trả thêm `activeStorm` |
 | PATCH / DELETE | `/api/destinations/{id}` | Admin; PATCH hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`; DELETE trả 409 khi Route còn dùng |
 | POST | `/api/destinations/{id}/test` | Admin, gửi tin thử ngay (cần `Telegram__BotToken`), thành công thì mở lại tin bị chặn |
+| GET / POST | `/api/channels` | Kênh Email / Webhook. GET khi đăng nhập (kèm `hasSecret`, `routes`, `failedDeliveries`, `lastError`; không bao giờ trả secret); POST (Admin) `{ name, kind: email\|webhook, config: { to: [...] } \| { url }, secret?, minSeverity?, enabled? }` (email tối đa 10 địa chỉ; webhook `https://`, `http://` chỉ khi `Channels__AllowHttp=true`; `secret` chỉ cho webhook, cần `Channels__Secret`) |
+| PATCH / DELETE | `/api/channels/{id}` | Admin. PATCH như POST trừ `kind`; `secret`: không gửi = giữ, `null` / `""` = xoá, chuỗi = đặt mới. DELETE 409 khi Route còn dùng kênh |
+| POST | `/api/channels/{id}/test` · `/retry-failed` | Admin. Gửi tin thử ngay (cả kênh đang tắt), lỗi gửi trả về trong `message`; đưa mọi việc `failed` của kênh về hàng đợi → `{ requeued }` |
+| GET | `/api/alert-groups/{id}/deliveries` | Việc gửi Email / Webhook của nhóm, cũ trước: `{ id, channel, kind, event, status, attempts, lastError, createdAt, sentAt }` |
 | GET / POST | `/api/oncall/schedules` | GET khi đăng nhập (kèm `current`, `next`, `members`, `routes`); POST (Admin) `{ name, memberIds, shiftDays?, handoffTime?, startDate? }` |
 | PATCH / DELETE | `/api/oncall/schedules/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
 | GET | `/api/oncall/schedules/{id}/shifts?days=14` | Các ca từ bây giờ (1–60 ngày) + ca thay tạm sắp tới |
@@ -109,6 +113,24 @@ menu tài khoản → **Liên kết Telegram**, nhắn riêng `/link <mã>` cho 
 Incident (L3): nút `🚨 Incident` dưới tin gốc nhóm (có bước xác nhận), nút `🙋 Tham gia` trên tin riêng mời hỗ trợ, lệnh
 `/update [investigating|identified|monitoring|resolved] nội dung` trong group (reply vào tin gốc Incident; không reply thì
 dùng Incident đang mở duy nhất của chat). Bot ở privacy mode vẫn nhận lệnh và reply vào tin của bot.
+
+## Email và Webhook
+
+Kênh cấu hình trên web (Kênh gửi), gắn vào Route. Gửi khi nhóm mở / mở lại, tăng mức, resolve (chỉ kênh đã từng được báo);
+worker nền thử lại lỗi tạm (mạng, 5xx, 429, SMTP 4xx) tối đa 6 lần, lỗi cấu hình (4xx, SMTP 5xx) đánh dấu `failed` ngay.
+Webhook POST JSON v1, ký `X-AA-Signature: sha256=HMAC(secret, X-AA-Timestamp + "." + body)` khi kênh có secret.
+Thiết kế: [design/plans/outgoing-email-webhook.md](../design/plans/outgoing-email-webhook.md).
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `Channels__Secret` | rỗng | ≥ 32 ký tự, chỉ đặt qua env / Secret. Khoá mã hoá secret webhook; đổi giá trị thì không giải mã được secret đã lưu |
+| `Smtp__Host`, `Smtp__Port` | rỗng, `587` | Không đặt `Smtp__Host` thì kênh email báo lỗi khi gửi (webhook vẫn chạy) |
+| `Smtp__Username`, `Smtp__Password` | rỗng | Mật khẩu chỉ đặt qua env / Secret |
+| `Smtp__From` | | Bắt buộc khi có `Smtp__Host`, ví dụ `Alert Aggregation <alert@example.com>` |
+| `Smtp__Tls` | `starttls` | `starttls` / `tls` / `none` (chỉ dev) |
+| `PublicUrl` | rỗng | Gốc URL web để dựng link `/dashboard/alerts/{id}` trong thư và payload; thiếu thì bỏ link |
+| `Channels__RatePerMinute` | `30` | Số lần gửi tối đa mỗi kênh mỗi phút (mỗi replica); vượt thì chờ, không tính là lỗi |
+| `Channels__AllowHttp` | `false` | Cho phép webhook `http://` |
 
 ## Silence sync (L2 giai đoạn 3)
 
