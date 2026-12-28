@@ -335,14 +335,16 @@ async fn check_user(conn: &mut PgConnection, id: Uuid) -> AppResult<String> {
 }
 
 async fn check_destination(conn: &mut PgConnection, id: Uuid) -> AppResult<()> {
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM destinations WHERE id = $1)")
-        .bind(id)
-        .fetch_one(&mut *conn)
-        .await?;
+    // Chỉ Destination Telegram nhận tin Incident (design/plans/destination-kinds.md, R2).
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM destinations WHERE id = $1 AND kind = 'telegram')")
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
     if exists {
         Ok(())
     } else {
-        Err(core::bad("Destination không tồn tại."))
+        Err(core::bad("Destination không tồn tại hoặc không phải loại Telegram."))
     }
 }
 
@@ -430,8 +432,8 @@ pub(crate) async fn declare(
         Some(id) => Some(
             sqlx::query_as(
                 "SELECT g.title, g.severity, \
-                   (SELECT rd.destination_id FROM route_destinations rd WHERE rd.route_id = g.route_id \
-                    ORDER BY rd.position LIMIT 1) AS destination_id \
+                   (SELECT rd.destination_id FROM route_destinations rd JOIN destinations d ON d.id = rd.destination_id \
+                    WHERE rd.route_id = g.route_id AND d.kind = 'telegram' ORDER BY rd.position LIMIT 1) AS destination_id \
                  FROM alert_groups g WHERE g.id = $1",
             )
             .bind(id)

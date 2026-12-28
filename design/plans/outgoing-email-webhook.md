@@ -1,5 +1,9 @@
 # Plan — Gửi cảnh báo qua Email và Webhook
 
+> **Đã thay thế (28/12/2026):** "Kênh gửi" riêng được gộp vào Destination nhiều loại — xem
+> [`destination-kinds.md`](destination-kinds.md). Hàng đợi, thử lại, chữ ký HMAC và quy tắc sự kiện dưới đây vẫn đúng;
+> bảng `notification_channels` / `route_channels` và `/api/channels` không còn dùng.
+
 Nhánh code dự kiến `feat/outgoing-email-webhook` (cắt từ `main` khi duyệt). Mức **Lớn**: thêm kênh gửi mới, bảng mới, quy tắc
 gửi mới, cấu hình SMTP mới (mục 3 `CLAUDE.md`: sửa `design/L1.md` cùng lúc). Migration chỉ **thêm** bảng, không xoá / đổi cột.
 Trạng thái: **đã duyệt (mặc định Q1–Q12). Đã code trên nhánh `feat/outgoing-email-webhook`, chưa commit / chưa deploy.**

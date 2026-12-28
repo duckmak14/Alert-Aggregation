@@ -5,7 +5,6 @@ import axios, { fetcher, endpoints } from 'src/utils/axios';
 import type {
   Page,
   Route,
-  Channel,
   Summary,
   Silence,
   ApiToken,
@@ -27,7 +26,7 @@ import type {
   IncidentStatus,
   OncallSchedule,
   OncallOverride,
-  ChannelDelivery,
+  DestinationKind,
   IncidentDetails,
   CreatedApiToken,
   RouteTestResult,
@@ -39,6 +38,7 @@ import type {
   IncidentMonthStats,
   PostmortemSections,
   AlertmanagerStatus,
+  DestinationDelivery,
   WithTemporaryPassword,
 } from 'src/types/alerting';
 
@@ -345,10 +345,8 @@ export type RouteInput = {
   groupBy: string[];
   reopenWindowMinutes: number;
   enabled: boolean;
-  /** `[]` = không gửi Telegram. Tối đa 5, theo thứ tự. */
+  /** `[]` = không gửi. Tối đa 5 (mọi loại), theo thứ tự. */
   destinationIds: string[];
-  /** `[]` = không gửi qua Email / Webhook. Tối đa 10. */
-  channelIds: string[];
   /** `null` = tắt. */
   ackTimeoutMinutes: number | null;
   /** `null` = tắt. */
@@ -405,8 +403,15 @@ export function useDestinations() {
 
 export type DestinationInput = {
   name: string;
+  /** Chỉ khi tạo. */
+  kind: DestinationKind;
+  /** Chỉ Telegram. */
   chatId: number;
   messageThreadId: number | null;
+  /** email: `{ to }`; webhook / msteams: `{ url }`. Không gửi = giữ nguyên (URL Teams không bao giờ trả về). */
+  config: { to?: string[]; url?: string };
+  /** Chỉ webhook. `undefined` = giữ; `null` = xoá; chuỗi = đặt mới. */
+  secret?: string | null;
   enabled: boolean;
   stormThreshold: number;
   stormWindowMinutes: number;
@@ -424,57 +429,21 @@ export async function deleteDestination(id: string) {
   await axios.delete(endpoints.destinations.details(id));
 }
 
-/** Gửi tin thử ngay; lỗi Telegram trả về qua `message`. */
+/** Gửi tin thử ngay (kể cả khi Destination đang tắt); lỗi gửi trả về qua `message`. */
 export async function testDestination(id: string) {
-  const res = await axios.post<{ messageId: number }>(endpoints.destinations.test(id));
+  const res = await axios.post<{ messageId?: number; ok?: boolean }>(endpoints.destinations.test(id));
   return res.data;
 }
 
-// ----------------------------------------------------------------------
-// Kênh gửi ra ngoài: Email / Webhook.
-// ----------------------------------------------------------------------
-
-export function useChannels() {
-  const { data, isLoading, mutate } = useSWR<Channel[]>(endpoints.channels.list, fetcher, REFRESH);
-  return { channels: data ?? [], isLoading, mutate };
-}
-
-export type ChannelInput = {
-  name: string;
-  kind: 'email' | 'webhook';
-  /** email: `{ to: [...] }`; webhook: `{ url }`. */
-  config: { to?: string[]; url?: string };
-  /** `undefined` = giữ; `null` = xoá; chuỗi = đặt mới (chỉ webhook). */
-  secret?: string | null;
-  minSeverity: Severity;
-  enabled: boolean;
-};
-
-export async function saveChannel(id: string | null, input: Partial<ChannelInput>) {
-  const res = id
-    ? await axios.patch<Channel>(endpoints.channels.details(id), input)
-    : await axios.post<Channel>(endpoints.channels.list, input);
-  return res.data;
-}
-
-export async function deleteChannel(id: string) {
-  await axios.delete(endpoints.channels.details(id));
-}
-
-/** Gửi tin thử ngay; lỗi gửi trả về qua `message`. */
-export async function testChannel(id: string) {
-  const res = await axios.post<{ ok: boolean }>(endpoints.channels.test(id));
-  return res.data;
-}
-
-export async function retryChannelFailed(id: string) {
-  const res = await axios.post<{ requeued: number }>(endpoints.channels.retryFailed(id));
+/** Đưa các lần gửi thất bại (loại gửi theo sự kiện) về hàng đợi. */
+export async function retryDestinationFailed(id: string) {
+  const res = await axios.post<{ requeued: number }>(endpoints.destinations.retryFailed(id));
   return res.data;
 }
 
 export function useGroupDeliveries(groupId: string) {
-  const { data, isLoading, mutate } = useSWR<ChannelDelivery[]>(
-    endpoints.channels.deliveries(groupId),
+  const { data, isLoading, mutate } = useSWR<DestinationDelivery[]>(
+    endpoints.destinations.deliveries(groupId),
     fetcher,
     REFRESH
   );

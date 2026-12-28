@@ -53,7 +53,7 @@ pub async fn mark_dirty(conn: &mut PgConnection, group_id: Uuid, entry_id: Optio
         "SELECT d.id, d.chat_id, d.message_thread_id, d.storm_threshold, d.storm_window_minutes \
          FROM alert_groups g \
          JOIN route_destinations rd ON rd.route_id = g.route_id \
-         JOIN destinations d ON d.id = rd.destination_id AND d.enabled \
+         JOIN destinations d ON d.id = rd.destination_id AND d.enabled AND d.kind = 'telegram' \
          WHERE g.id = $1 AND g.status <> 'resolved' AND {SEVERITY_ALLOWED} \
            AND NOT EXISTS (SELECT 1 FROM group_messages m WHERE m.alert_group_id = g.id AND m.destination_id = d.id) \
          ORDER BY rd.position"
@@ -120,7 +120,7 @@ async fn attach(conn: &mut PgConnection, filter: &'static str, id: Uuid) -> sqlx
                 COALESCE((SELECT MAX(t.id) FROM timeline_entries t WHERE t.alert_group_id = g.id), 0) \
          FROM alert_groups g \
          JOIN route_destinations rd ON rd.route_id = g.route_id \
-         JOIN destinations d ON d.id = rd.destination_id AND d.enabled \
+         JOIN destinations d ON d.id = rd.destination_id AND d.enabled AND d.kind = 'telegram' \
          WHERE {filter} AND g.status <> 'resolved' AND {SEVERITY_ALLOWED} \
            AND NOT EXISTS (SELECT 1 FROM group_messages m WHERE m.alert_group_id = g.id AND m.destination_id = d.id) \
          ON CONFLICT (alert_group_id, destination_id) DO NOTHING"

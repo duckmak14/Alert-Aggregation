@@ -44,7 +44,7 @@ import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 import { DeclareIncidentDialog, AttachToIncidentDialog } from 'src/sections/incident/incident-dialogs';
 import { suggestedSeverity, IncidentStatusLabel, IncidentSeverityLabel } from 'src/sections/incident/labels';
 
-import type { Alert, GroupCommand, GroupMessage, ChannelDelivery } from 'src/types/alerting';
+import type { Alert, GroupCommand, GroupMessage, DestinationDelivery } from 'src/types/alerting';
 
 import { SilenceDialog } from '../silence-dialog';
 import { StatusLabel, SeverityLabel, formatMatcher, describeTimeline } from '../labels';
@@ -75,16 +75,16 @@ const MESSAGE_STATE: Record<GroupMessage['state'], { text: string; color: 'succe
 };
 
 const DELIVERY_STATE: Record<
-  ChannelDelivery['status'],
+  DestinationDelivery['status'],
   { text: string; color: 'default' | 'success' | 'warning' | 'error' }
 > = {
   pending: { text: 'đang chờ', color: 'warning' },
   sent: { text: 'đã gửi', color: 'success' },
   failed: { text: 'lỗi', color: 'error' },
-  skipped: { text: 'bỏ qua (kênh tắt)', color: 'default' },
+  skipped: { text: 'bỏ qua (Destination tắt)', color: 'default' },
 };
 
-const DELIVERY_EVENT: Record<ChannelDelivery['event'], string> = {
+const DELIVERY_EVENT: Record<DestinationDelivery['event'], string> = {
   opened: 'mở',
   severity_raised: 'tăng mức',
   resolved: 'đã resolve',
@@ -474,12 +474,12 @@ export function AlertDetailsView({ id }: { id: string }) {
           )}
           {deliveries.length > 0 && (
             <Card sx={{ mb: 3 }}>
-              <CardHeader title="Email / Webhook" />
+              <CardHeader title="Email / Webhook / Teams" />
               <Stack spacing={1.5} sx={{ p: 2.5 }}>
                 {deliveries.map((d) => (
                   <Stack key={d.id} spacing={0.5}>
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                      <Typography variant="subtitle2">{d.channel}</Typography>
+                      <Typography variant="subtitle2">{d.destination}</Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>
                         {DELIVERY_EVENT[d.event]}
                       </Typography>

@@ -1,4 +1,4 @@
-//! Worker gửi kênh: nhận `channel_deliveries` đến hạn bằng lease (`claimed_until`) trong một câu lệnh ngắn, gửi ngoài
+//! Worker gửi tới Destination Email / Webhook / MS Teams ("kênh"): nhận `channel_deliveries` đến hạn bằng lease (`claimed_until`) trong một câu lệnh ngắn, gửi ngoài
 //! transaction, rồi ghi kết quả. Giới hạn tốc độ theo kênh (`Channels:RatePerMinute`) giữ trong bộ nhớ của tiến trình:
 //! nhiều replica thì mỗi replica có giới hạn riêng.
 use super::send::{self, GroupInfo, Message, SendError};
@@ -81,7 +81,7 @@ async fn run(d: &Dispatcher) -> anyhow::Result<()> {
 #[derive(FromRow)]
 struct Claimed {
     id: i64,
-    channel_id: Uuid,
+    destination_id: Uuid,
     alert_group_id: Uuid,
     event: String,
     attempts: i32,
@@ -96,12 +96,12 @@ struct Claimed {
 async fn process_next(d: &Dispatcher) -> anyhow::Result<bool> {
     let claimed: Option<Claimed> = sqlx::query_as(
         "UPDATE channel_deliveries d SET claimed_until = now() + make_interval(secs => $1) \
-         FROM notification_channels c \
-         WHERE c.id = d.channel_id AND d.id = ( \
+         FROM destinations c \
+         WHERE c.id = d.destination_id AND d.id = ( \
            SELECT id FROM channel_deliveries \
-           WHERE status = 'pending' AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until < now()) \
+           WHERE status = 'pending' AND destination_id IS NOT NULL AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until < now()) \
            ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
-         RETURNING d.id, d.channel_id, d.alert_group_id, d.event, d.attempts, c.name, c.kind, c.config, \
+         RETURNING d.id, d.destination_id, d.alert_group_id, d.event, d.attempts, c.name, c.kind, c.config, \
                    c.secret_enc, c.enabled",
     )
     .bind(LEASE_SECONDS)
@@ -117,7 +117,7 @@ async fn process_next(d: &Dispatcher) -> anyhow::Result<bool> {
     }
     if let Err(wait) = d
         .limiter
-        .admit(row.channel_id, d.settings.rate_per_minute, Instant::now())
+        .admit(row.destination_id, d.settings.rate_per_minute, Instant::now())
     {
         defer(d, row.id, wait).await?;
         return Ok(true);
