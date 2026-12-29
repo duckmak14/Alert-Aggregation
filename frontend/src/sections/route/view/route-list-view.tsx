@@ -76,7 +76,7 @@ const MAX_DESTINATIONS = 5;
 
 const KIND_LABEL: Record<DestinationKind, string> = {
   telegram: 'Telegram',
-  email: 'Email',
+  email: 'Mail',
   webhook: 'Webhook',
   msteams: 'MS Teams',
 };
@@ -368,7 +368,7 @@ export function RouteListView() {
                   {...params}
                   label="Gửi tới Destination"
                   placeholder={form.destinationIds.length ? '' : 'Không gửi'}
-                  helperText={`Tối đa ${MAX_DESTINATIONS}, mọi loại. Telegram: mỗi chat có tin riêng; thêm vào thì nhóm đang mở được gửi bù tin, bỏ ra thì tin đã gửi vẫn được cập nhật tới khi xử lý xong; Destination Telegram đầu tiên là mặc định khi khai báo Incident. Email / Webhook / Teams chỉ nhận sự kiện mới từ lúc gắn.`}
+                  helperText={`Tối đa ${MAX_DESTINATIONS}, mọi loại. Telegram: mỗi chat có tin riêng; thêm vào thì nhóm đang mở được gửi bù tin, bỏ ra thì tin đã gửi vẫn được cập nhật tới khi xử lý xong; Destination Telegram đầu tiên là mặc định khi khai báo Incident. Mail / Webhook / Teams chỉ nhận sự kiện mới từ lúc gắn.`}
                 />
               )}
             />

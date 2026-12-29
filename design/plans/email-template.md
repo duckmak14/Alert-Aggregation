@@ -3,6 +3,9 @@
 Nhánh code: `feat/email-template`. Mức **Vừa**: không migration, không đổi định tuyến / vòng đời / quyền.
 Đã duyệt 29/12/2026, dùng mặc định cho mọi câu hỏi ở mục 9.
 
+> **Cập nhật 29/12/2026:** bỏ ba mẫu có sẵn OM, AM, Quản lý theo yêu cầu; ô Mẫu thư chỉ còn **Mặc định** và **Tự soạn**.
+> Destination đã lưu chữ của các mẫu cũ vẫn giữ nguyên, hiện là Tự soạn. Nhãn loại `email` trên giao diện đổi thành **Mail**.
+
 ## 1. Mục tiêu và phạm vi
 
 Tiêu đề và nội dung email đang viết cứng trong `backend/src/channels/send.rs` (`build`), nên OM, AM, Quản lý nhận cùng một thư.

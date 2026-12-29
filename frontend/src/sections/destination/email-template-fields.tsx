@@ -29,7 +29,7 @@ type Props = {
   onChange: (value: EmailTemplate | null) => void;
 };
 
-/** Mẫu thư riêng của một Destination Email: chọn mẫu, sửa tiêu đề / nội dung, chèn biến, xem trước. */
+/** Mẫu thư riêng của một Destination Mail: chọn mẫu, sửa tiêu đề / nội dung, chèn biến, xem trước. */
 export function EmailTemplateFields({ value, onChange }: Props) {
   const { enqueueSnackbar } = useSnackbar();
   const subjectRef = useRef<HTMLInputElement>(null);
@@ -85,12 +85,9 @@ export function EmailTemplateFields({ value, onChange }: Props) {
           if (isEdited(value)) setPending(key);
           else applyPreset(key);
         }}
-        helperText="Mỗi Destination có mẫu riêng. Muốn OM, AM, Quản lý nhận thư khác nhau thì tạo mỗi bên một Destination."
+        helperText="Mỗi Destination có mẫu riêng. Muốn mỗi nhóm người nhận một kiểu thư khác thì tạo mỗi nhóm một Destination."
       >
         <MenuItem value="default">Mặc định</MenuItem>
-        <MenuItem value="om">OM (kỹ thuật)</MenuItem>
-        <MenuItem value="am">AM</MenuItem>
-        <MenuItem value="manager">Quản lý</MenuItem>
         <MenuItem value="custom">Tự soạn</MenuItem>
       </TextField>
 

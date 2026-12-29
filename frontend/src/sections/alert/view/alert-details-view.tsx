@@ -474,7 +474,7 @@ export function AlertDetailsView({ id }: { id: string }) {
           )}
           {deliveries.length > 0 && (
             <Card sx={{ mb: 3 }}>
-              <CardHeader title="Email / Webhook / Teams" />
+              <CardHeader title="Mail / Webhook / Teams" />
               <Stack spacing={1.5} sx={{ p: 2.5 }}>
                 {deliveries.map((d) => (
                   <Stack key={d.id} spacing={0.5}>
