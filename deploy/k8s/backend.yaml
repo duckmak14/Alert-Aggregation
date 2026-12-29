@@ -41,7 +41,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: alert-api
-          image: docker.io/library/alert-api:0.1.0-ea38977
+          image: docker.io/library/alert-api:0.1.0-a73aa8c
           imagePullPolicy: Never
           ports:
             - name: http
