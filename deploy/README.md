@@ -10,6 +10,7 @@ nạp vào containerd, rồi `kubectl apply` bằng tay. Manifest trên `main` l
 | `k8s/frontend.yaml` | `alert-web` (Next.js), gọi `/api/*` sang `alert-api` | `http://172.16.66.98:30501` |
 | `k8s/monitoring.yaml` | ServiceMonitor + PrometheusRule: Prometheus scrape `/metrics` của `alert-api`, báo tồn / lỗi snapshot, tin bị chặn, vòng lặp đứng | cần CRD của kube-prometheus-stack |
 | `watchdog/` | Dead man's switch **ngoài** cluster: báo thẳng Telegram khi cluster / `alert-api` / heartbeat chết. Cài: [`watchdog/README.md`](watchdog/README.md) | systemd timer trên máy khác |
+| `checkmk/` | Local check cho Checkmk: mỗi Integration một service theo tuổi heartbeat. Cài: [`checkmk/README.md`](checkmk/README.md) | Checkmk agent trên máy ngoài cluster |
 | `monitoring/kube-prometheus-stack-values.yaml` | Alertmanager gửi webhook sang `alert-api` | Grafana `30030`, Prometheus `30090`, Alertmanager `30093` |
 
 ## 1. Secret (tạo tay, không để trong repo)
