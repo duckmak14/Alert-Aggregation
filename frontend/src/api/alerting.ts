@@ -107,6 +107,7 @@ export type IntegrationInput = {
   environment?: string;
   description?: string;
   staticLabels?: Record<string, string>;
+  heartbeatMonitored?: boolean;
   enabled?: boolean;
   /** Chuỗi rỗng = bỏ cấu hình. */
   alertmanagerUrl?: string;

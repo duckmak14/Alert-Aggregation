@@ -17,6 +17,8 @@ import Typography from '@mui/material/Typography';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
+import FormHelperText from '@mui/material/FormHelperText';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 
 import { paths } from 'src/routes/paths';
@@ -66,6 +68,7 @@ type FormState = {
   environment: string;
   description: string;
   labels: string;
+  heartbeat: boolean;
   amUrl: string;
   amAuth: 'none' | 'bearer';
   amKey: string;
@@ -78,6 +81,7 @@ const EMPTY: FormState = {
   environment: '',
   description: '',
   labels: '',
+  heartbeat: true,
   amUrl: '',
   amAuth: 'none',
   amKey: '',
@@ -108,6 +112,7 @@ export function IntegrationListView() {
             environment: row.environment ?? '',
             description: row.description ?? '',
             labels: toLabelLines(row.staticLabels),
+            heartbeat: row.heartbeatMonitored,
             amUrl: row.alertmanagerUrl ?? '',
             amAuth: row.alertmanagerAuth,
             amKey: row.alertmanagerTokenKey ?? '',
@@ -124,6 +129,7 @@ export function IntegrationListView() {
       environment: form.environment,
       description: form.description,
       staticLabels: parseLabelLines(form.labels),
+      heartbeatMonitored: form.heartbeat,
       alertmanagerUrl: form.amUrl.trim(),
       alertmanagerAuth: form.amAuth,
       alertmanagerTokenKey: form.amAuth === 'bearer' ? form.amKey.trim() : '',
@@ -342,6 +348,18 @@ export function IntegrationListView() {
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
             />
+            <div>
+              <FormControlLabel
+                control={
+                  <Switch checked={form.heartbeat} onChange={(e) => setForm({ ...form, heartbeat: e.target.checked })} />
+                }
+                label="Theo dõi heartbeat"
+              />
+              <FormHelperText>
+                Báo HeartbeatLost khi nguồn ngừng gửi alert Watchdog quá 5 phút. Tắt nếu nguồn không gửi Watchdog hoặc đã có
+                cách giám sát khác; alert vẫn nhận bình thường.
+              </FormHelperText>
+            </div>
             <TextField
               label="Alertmanager URL (Silence)"
               placeholder="http://172.16.66.99:9093"

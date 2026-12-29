@@ -45,7 +45,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/alert-groups/{id}/unsilence` | 204: gỡ silence của app cho nhóm, nhóm về Firing |
 | GET | `/api/silences` | lọc `integrationId`, `state` (`active` mặc định, `expired`, `all`); silence đồng bộ từ Alertmanager, kèm `alertGroupId` / `alertGroupNumber` nếu do app tạo |
 | DELETE | `/api/silences/{integrationId}/{silenceId}` | Admin, gỡ silence bất kỳ (kể cả tạo ngoài app) |
-| GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất. Trường Silence sync: `alertmanagerUrl` (rỗng = tắt), `alertmanagerAuth` (`none`/`bearer`), `alertmanagerTokenKey`; chỉ đọc `alertmanagerTokenPresent`, `silenceSyncAt`, `silenceSyncError` |
+| GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất. `heartbeatMonitored` (mặc định `true`): theo dõi heartbeat. Trường Silence sync: `alertmanagerUrl` (rỗng = tắt), `alertmanagerAuth` (`none`/`bearer`), `alertmanagerTokenKey`; chỉ đọc `alertmanagerTokenPresent`, `silenceSyncAt`, `silenceSyncError` |
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
 | POST | `/api/integrations/{id}/test-alertmanager` | Admin, gọi `GET /api/v2/status` → `{ version, cluster, uptime }`, lỗi → 502 |
@@ -155,6 +155,38 @@ receivers:
 ## Heartbeat
 
 Gửi alert `Watchdog` (luôn firing) tới cùng receiver, `repeat_interval: 1m`. Không nhận Watchdog trong 5 phút → Integration báo "mất heartbeat". Watchdog không được lưu thành alert.
+
+### Tắt theo dõi cho một Integration
+
+Nguồn không gửi `Watchdog`, hoặc đã có cách giám sát khác: tắt **Theo dõi heartbeat** trong form Sửa Integration. Integration vẫn nhận
+alert và gửi tin như thường, chỉ khác:
+
+- Không tạo `HeartbeatLost`; cái đang firing tự resolve sau tối đa khoảng 30 giây.
+- Web hiện "Không theo dõi". Không còn dòng trong `alert_api_integration_heartbeat_age_seconds`, nên Checkmk và dead man's switch thôi
+  theo dõi. Nếu `INTEGRATIONS` của dead man's switch chỉ khớp Integration này thì sửa file env trước khi tắt.
+- Bật lại khi nguồn đã ngừng gửi quá 5 phút thì có `HeartbeatLost` ngay.
+
+### Nguồn không phải Alertmanager (script, `curl`)
+
+App không phân biệt ai gửi: alert tên đúng `Watchdog`, `status` là `firing`, dùng token của Integration nào thì tính heartbeat cho
+Integration đó. Nguồn tự viết muốn được theo dõi thì gửi thêm tin này đều đặn, dưới 5 phút một lần (nên mỗi phút):
+
+```bash
+#!/usr/bin/env bash
+TOKEN=$(cat /etc/aa-token)   # file quyền 600, chứa token của Integration
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+curl -fsS --max-time 10 http://<backend>/api/webhook/alertmanager \
+  -H @- -H 'Content-Type: application/json' \
+  -d '{"status":"firing","alerts":[{"status":"firing","labels":{"alertname":"Watchdog"},"startsAt":"'"$now"'"}]}' \
+  <<<"Authorization: Bearer $TOKEN"
+```
+
+- Token đi qua stdin (`-H @-`, cần curl ≥ 7.55) nên không lộ trong `ps`. Không gửi `groupKey`, để tin này không ảnh hưởng alert khác.
+- Script giám sát chạy định kỳ dưới 5 phút: đặt lệnh gửi ở **cuối** chính script đó, chỉ gửi khi đã kiểm xong. Script hỏng thì heartbeat
+  cũng dừng. Đặt ở cron riêng thì heartbeat chỉ chứng minh máy nguồn, mạng và token còn tốt.
+- Nguồn chỉ gửi khi có sự kiện: không cần gửi `Watchdog`. Integration chưa từng gửi `Watchdog` hiện "Chưa có heartbeat", không bị báo
+  `HeartbeatLost`, không có trong `/metrics`, nên Checkmk và dead man's switch cũng không theo dõi.
+- Đã gửi một lần thì phải gửi đều: dừng quá 5 phút là có `HeartbeatLost`. Muốn ngừng hẳn thì tắt theo dõi heartbeat như trên.
 
 ## Giám sát chính Alert Aggregation
 

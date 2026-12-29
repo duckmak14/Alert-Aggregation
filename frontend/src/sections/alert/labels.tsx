@@ -30,6 +30,7 @@ const HEARTBEAT = {
   live: { color: 'success', text: 'Heartbeat OK' },
   lost: { color: 'error', text: 'Mất heartbeat' },
   unknown: { color: 'default', text: 'Chưa có heartbeat' },
+  off: { color: 'default', text: 'Không theo dõi' },
 } as const;
 
 export function StatusLabel({ status }: { status: GroupStatus }) {

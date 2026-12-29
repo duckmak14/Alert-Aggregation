@@ -34,8 +34,9 @@ install -m 755 deploy/checkmk/aa_heartbeat.sh /usr/lib/check_mk_agent/local/aa_h
 |---|---|---|
 | Nguồn ngừng gửi `Watchdog` | còn, số giây tăng | WARN rồi CRIT, không bị gỡ |
 | Thêm Integration | có sau lần `Watchdog` đầu tiên | tự thêm |
-| Xoá / tắt Integration | mất | UNKNOWN tới lần discovery kế tiếp, rồi tự gỡ |
+| Xoá / tắt Integration, tắt theo dõi heartbeat | mất | UNKNOWN tới lần discovery kế tiếp, rồi tự gỡ |
 | Đổi tên | mất tên cũ, có tên mới | gỡ service cũ, thêm service mới (mất lịch sử) |
 
 Integration chưa từng gửi `Watchdog` không có trong `/metrics`, nên Checkmk không thấy. Sau khi thêm Integration, kiểm service của nó
-đã xuất hiện.
+đã xuất hiện. Nguồn không phải Alertmanager (script, `curl`): xem mục Heartbeat trong
+[`backend/README.md`](../../backend/README.md).

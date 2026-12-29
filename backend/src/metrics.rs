@@ -56,7 +56,7 @@ pub struct Sample {
     pub oldest_pending_age: f64,
     /// Nhóm đang mở theo trạng thái (firing / acknowledged / snoozed).
     pub open_groups: Vec<(String, i64)>,
-    /// (tên Integration, tuổi heartbeat giây): chỉ Integration đang bật và đã từng có heartbeat.
+    /// (tên Integration, tuổi heartbeat giây): chỉ Integration đang bật, có theo dõi và đã từng có heartbeat.
     pub heartbeats: Vec<(String, f64)>,
     pub telegram_pending: i64,
     pub telegram_blocked: i64,
@@ -148,7 +148,7 @@ pub fn render(s: &Sample) -> String {
     metric(
         "alert_api_integration_heartbeat_age_seconds",
         "gauge",
-        "Tuổi heartbeat (Watchdog) gần nhất của Integration đang bật.",
+        "Tuổi heartbeat (Watchdog) gần nhất của Integration đang bật và có theo dõi heartbeat.",
         &heartbeats,
     );
     metric(
@@ -252,7 +252,7 @@ pub async fn handler(State(state): State<AppState>) -> AppResult<impl IntoRespon
     .await?;
     let heartbeats: Vec<(String, f64)> = sqlx::query_as(
         "SELECT name, EXTRACT(EPOCH FROM now() - last_heartbeat_at)::float8 FROM integrations \
-         WHERE enabled AND last_heartbeat_at IS NOT NULL ORDER BY name",
+         WHERE enabled AND heartbeat_monitored AND last_heartbeat_at IS NOT NULL ORDER BY name",
     )
     .fetch_all(pool)
     .await?;

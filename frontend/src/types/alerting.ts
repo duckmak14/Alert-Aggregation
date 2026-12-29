@@ -2,7 +2,8 @@
 
 export type GroupStatus = 'firing' | 'acknowledged' | 'snoozed' | 'resolved';
 export type Severity = 'critical' | 'warning' | 'info';
-export type Heartbeat = 'live' | 'lost' | 'unknown';
+/** `off` = Integration tắt theo dõi heartbeat. */
+export type Heartbeat = 'live' | 'lost' | 'unknown' | 'off';
 
 export type Page<T> = { items: T[]; total: number };
 
@@ -171,6 +172,7 @@ export type Integration = {
   enabled: boolean;
   lastReceivedAt: string | null;
   lastHeartbeatAt: string | null;
+  heartbeatMonitored: boolean;
   heartbeat: Heartbeat;
   createdAt: string;
   firingAlerts: number;
