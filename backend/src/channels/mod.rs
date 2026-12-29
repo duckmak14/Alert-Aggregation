@@ -8,6 +8,7 @@
 pub mod crypto;
 pub mod dispatch;
 pub mod send;
+pub mod template;
 
 use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;

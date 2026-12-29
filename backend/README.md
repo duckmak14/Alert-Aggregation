@@ -54,9 +54,10 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
 | POST | `/api/snapshots/{id}/replay` | Admin, xử lý lại |
-| GET / POST | `/api/destinations` | GET khi đăng nhập (trả `kind`, `hasSecret`, `failedDeliveries`, `lastError`, `activeStorm`; `config` chỉ trả cho Admin, người dùng thường nhận `null`). POST (Admin) `{ name, kind?, enabled?, minSeverity?, ... }`, `kind` mặc định `telegram`, không đổi sau khi tạo: `telegram` `{ chatId, messageThreadId?, stormThreshold?, stormWindowMinutes? }`; `email` `{ config: { to: [...] } }` (tối đa 10 địa chỉ, cần `Smtp__*`); `webhook` `{ config: { url }, secret? }` (`https://`, `http://` chỉ khi `Channels__AllowHttp=true`; `secret` cần `Channels__Secret`); `msteams` `{ config: { url } }` (URL flow Workflows, mã hoá bằng `Channels__Secret`, không bao giờ trả lại). `minSeverity`: `info` mặc định \| `warning` \| `critical` |
-| PATCH / DELETE | `/api/destinations/{id}` | Admin. PATCH như POST; gửi `kind` khác loại đang có → 400; `config` không gửi = giữ; `secret` (webhook): không gửi = giữ, `null` / `""` = xoá, chuỗi = đặt mới. Telegram hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`. DELETE trả 409 khi Route còn dùng |
+| GET / POST | `/api/destinations` | GET khi đăng nhập (trả `kind`, `hasSecret`, `failedDeliveries`, `lastError`, `activeStorm`; `config` chỉ trả cho Admin, người dùng thường nhận `null`). POST (Admin) `{ name, kind?, enabled?, minSeverity?, ... }`, `kind` mặc định `telegram`, không đổi sau khi tạo: `telegram` `{ chatId, messageThreadId?, stormThreshold?, stormWindowMinutes? }`; `email` `{ config: { to: [...], template? } }` (tối đa 10 địa chỉ, cần `Smtp__*`; `template` = `{ subject, body }`, xem mục Mẫu email); `webhook` `{ config: { url }, secret? }` (`https://`, `http://` chỉ khi `Channels__AllowHttp=true`; `secret` cần `Channels__Secret`); `msteams` `{ config: { url } }` (URL flow Workflows, mã hoá bằng `Channels__Secret`, không bao giờ trả lại). `minSeverity`: `info` mặc định \| `warning` \| `critical` |
+| PATCH / DELETE | `/api/destinations/{id}` | Admin. PATCH như POST; gửi `kind` khác loại đang có → 400; `config` không gửi = giữ; email gửi `config` không có `template` = giữ mẫu cũ, `template: null` = về mẫu mặc định; `secret` (webhook): không gửi = giữ, `null` / `""` = xoá, chuỗi = đặt mới. Telegram hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`. DELETE trả 409 khi Route còn dùng |
 | POST | `/api/destinations/{id}/test` · `/retry-failed` | Admin. Gửi tin thử ngay, kể cả Destination đang tắt (Telegram cần `Telegram__BotToken`, thành công thì mở lại tin bị chặn); lỗi gửi trả về trong `message`. `/retry-failed`: đưa mọi lần gửi `failed` (loại gửi theo sự kiện) về hàng đợi → `{ requeued }` |
+| POST | `/api/destinations/email-preview` | Admin. `{ subject, body, event }` (`opened` / `severity_raised` / `resolved`) → `{ subject, text, html }` dựng bằng dữ liệu mẫu, không gửi thư |
 | GET | `/api/alert-groups/{id}/deliveries` | Lần gửi Email / Webhook / Teams của nhóm, cũ trước: `{ id, destinationId, destination, kind, event, status, attempts, lastError, createdAt, sentAt }` |
 | GET / POST | `/api/oncall/schedules` | GET khi đăng nhập (kèm `current`, `next`, `members`, `routes`); POST (Admin) `{ name, memberIds, shiftDays?, handoffTime?, startDate? }` |
 | PATCH / DELETE | `/api/oncall/schedules/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
@@ -132,6 +133,28 @@ Thiết kế: [design/plans/destination-kinds.md](../design/plans/destination-ki
 | `PublicUrl` | rỗng | Gốc URL web để dựng link `/dashboard/alerts/{id}` trong thư và payload; thiếu thì bỏ link |
 | `Channels__RatePerMinute` | `30` | Số lần gửi tối đa mỗi Destination (loại gửi theo sự kiện) mỗi phút (mỗi replica); vượt thì chờ, không tính là lỗi |
 | `Channels__AllowHttp` | `false` | Cho phép URL webhook / Teams `http://` (chỉ dev) |
+
+### Mẫu email riêng cho từng Destination
+
+Trong form Destination loại Email, **Mẫu thư** chọn Mặc định, OM, AM, Quản lý hoặc Tự soạn, rồi sửa tiêu đề (tối đa 200 ký tự) và nội dung
+(tối đa 5000 ký tự). Muốn mỗi bên nhận một kiểu thư: tạo mỗi bên một Destination rồi gắn tất cả vào Route (tối đa 5).
+
+Mẫu là chữ thuần, biến viết `{{ten_bien}}`; không có điều kiện, vòng lặp hay HTML. Sai tên biến hoặc thiếu `}}` thì API trả 400.
+
+| Biến | Giá trị |
+|---|---|
+| `number`, `title` | Số và tên nhóm |
+| `event` | mở / tăng mức / đã xử lý |
+| `severity`, `status` | Mức (chữ hoa); đang xảy ra / đang xử lý / tạm hoãn / đã xử lý |
+| `route`, `owner`, `firing_count` | Route, người nhận xử lý, số alert đang firing |
+| `integrations`, `clusters`, `namespaces` | Các giá trị khác nhau trong nhóm. Cluster lấy từ label `ocp_cluster`, không có thì `cluster` |
+| `started_at`, `resolved_at`, `duration` | Lúc tạo nhóm, lúc xử lý xong (giờ VN), thời lượng. Nhóm mở lại tính từ lần tạo đầu tiên |
+| `summary` | Annotation `summary` của alert đầu tiên có trường này |
+| `alerts` | Tối đa 20 alert: tên, instance, namespace, summary, giờ bắt đầu. Nhóm còn mở chỉ liệt kê alert đang firing |
+| `url` | Link tới nhóm, cần `PublicUrl` |
+
+Không có giá trị thì hiện `—`. **Gửi thử** dùng mẫu đã lưu với dữ liệu mẫu, tiêu đề có `[Tin thử]`. Mẫu trong DB bị hỏng thì gửi bằng mẫu mặc
+định và ghi log cảnh báo.
 
 ## Silence sync (L2 giai đoạn 3)
 
