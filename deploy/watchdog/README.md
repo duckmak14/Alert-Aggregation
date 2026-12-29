@@ -28,8 +28,9 @@ systemctl daemon-reload && systemctl enable --now aa-watchdog.timer
 ```
 
 - `INTEGRATIONS`: regex tên Integration (so với **cả** tên). Mặc định `.*` là mọi Integration đang bật đã từng có
-  heartbeat. Integration ngừng gửi Watchdog mà vẫn bật sẽ làm script báo mãi: tắt Integration đó trên web, hoặc đặt
-  `INTEGRATIONS` chỉ gồm các nguồn cần theo dõi.
+  heartbeat. Integration ngừng gửi Watchdog mà vẫn bật sẽ làm script báo mãi: tắt "Theo dõi heartbeat" của Integration đó trên
+  web, hoặc đặt `INTEGRATIONS` chỉ gồm các nguồn cần theo dõi. `INTEGRATIONS` mà không khớp Integration nào đang được theo dõi thì
+  script báo lỗi.
 - Token chỉ nằm trong `/etc/aa-watchdog.env` (quyền 600). Script đưa token và nội dung tin cho `curl` qua stdin (`-K -`), nên
   không lộ trong `ps`, và không in token ra log.
 - Trạng thái ở `/var/lib/aa-watchdog/state`. Xem log: `journalctl -u aa-watchdog -n 20`.

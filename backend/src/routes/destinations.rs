@@ -1,11 +1,13 @@
 //! Destination (nơi nhận tin): GET/POST /api/destinations, PATCH/DELETE /api/destinations/{id},
-//! POST /api/destinations/{id}/test, POST /api/destinations/{id}/retry-failed. Log gửi theo sự kiện của một nhóm:
+//! POST /api/destinations/{id}/test, POST /api/destinations/{id}/retry-failed, POST /api/destinations/email-preview,
+//! POST /api/destinations/webhook-preview. Log gửi theo sự kiện của một nhóm:
 //! GET /api/alert-groups/{id}/deliveries. Xem được khi đăng nhập; thêm / sửa / xoá / gửi thử / gửi lại cần Admin.
 //! Xem `design/plans/destination-kinds.md`.
 //!
 //! Loại (`kind`, không đổi sau khi tạo):
 //! - `telegram`: tin sống (`messenger`), có `chatId` / `messageThreadId`, ngưỡng bão.
-//! - `email` (`config.to`), `webhook` (`config.url`, secret HMAC tuỳ chọn), `msteams` (URL flow Workflows): gửi theo sự
+//! - `email` (`config.to`, mẫu thư riêng tuỳ chọn `config.template`), `webhook` (`config.url`, body JSON riêng tuỳ chọn
+//!   `config.template`, secret HMAC tuỳ chọn), `msteams` (URL flow Workflows): gửi theo sự
 //!   kiện (`channels`).
 //!
 //! `config` chỉ trả cho Admin. Secret HMAC và URL Teams mã hoá trong `secret_enc`, không bao giờ trả ra, không ghi Audit.
@@ -13,6 +15,7 @@
 use crate::alertmanager::severity_rank;
 use crate::audit::{self, Entry};
 use crate::auth::CurrentUser;
+use crate::channels::template::{self, JsonTemplate, Template};
 use crate::channels::{self, crypto, send};
 use crate::config::ChannelsConfig;
 use crate::error::{AppError, AppResult};
@@ -42,7 +45,7 @@ pub struct DestinationDto {
     /// Chỉ Telegram.
     chat_id: Option<i64>,
     message_thread_id: Option<i64>,
-    /// Chỉ trả cho Admin (người dùng thường nhận `null`): email `{ to: [...] }`, webhook `{ url }`, loại khác `{}`.
+    /// Chỉ trả cho Admin (người dùng thường nhận `null`): email `{ to: [...], template? }`, webhook `{ url, template? }`, loại khác `{}`.
     config: Option<DbJson<Value>>,
     /// Có secret đã lưu: HMAC (webhook) hoặc URL flow (msteams). Giá trị không bao giờ trả ra.
     has_secret: bool,
@@ -140,7 +143,8 @@ pub struct DestinationInput {
     storm_threshold: Option<i32>,
     storm_window_minutes: Option<i32>,
     min_severity: Option<String>,
-    /// email: `{ to: [...] }`; webhook: `{ url }`; msteams: `{ url }` (URL được mã hoá, không lưu trong `config`).
+    /// email: `{ to: [...], template? }`; webhook: `{ url, template? }`; msteams: `{ url }` (URL được mã hoá, không lưu trong
+    /// `config`). `template` = `{ subject, body }` (email) / `{ body }` (webhook): không gửi = giữ mẫu cũ, `null` = về mẫu mặc định.
     /// Không gửi = giữ nguyên.
     config: Option<Value>,
     /// Chỉ webhook. Không gửi = giữ nguyên; `null` hoặc `""` = xoá; chuỗi = đặt secret mới.
@@ -272,6 +276,24 @@ struct Target {
     config_changed: bool,
 }
 
+/// Ghép mẫu riêng vào `config`: không gửi `template` = giữ mẫu đang có, `null` = về mặc định.
+fn with_template(
+    mut config: Value,
+    raw: Option<&Value>,
+    current: Option<&Value>,
+    check: impl Fn(&Value) -> Result<Value, String>,
+) -> AppResult<Value> {
+    let template = match raw.and_then(|r| r.get("template")) {
+        None => current.and_then(|c| c.get("template")).cloned(),
+        Some(Value::Null) => None,
+        Some(t) => Some(check(t).map_err(AppError::BadRequest)?),
+    };
+    if let Some(template) = template.filter(|t| !t.is_null()) {
+        config["template"] = template;
+    }
+    Ok(config)
+}
+
 /// Kiểm phần theo loại của yêu cầu. `current`: Destination đang có (PATCH), `None` khi tạo.
 fn resolve_target(
     kind: &str,
@@ -325,11 +347,17 @@ fn resolve_target(
         },
         ("email", Some(_)) => {
             let to = validate_recipients(&field("to")).map_err(AppError::BadRequest)?;
-            (json!({ "to": to }), SecretChange::Keep)
+            let config = with_template(json!({ "to": to }), raw, current_config.as_ref(), |t| {
+                Template::from_value(t).map(|t| json!(t))
+            })?;
+            (config, SecretChange::Keep)
         }
         ("webhook", Some(_)) => {
             let url = validate_webhook_url(&field("url"), settings.allow_http).map_err(AppError::BadRequest)?;
-            (json!({ "url": url }), SecretChange::Keep)
+            let config = with_template(json!({ "url": url }), raw, current_config.as_ref(), |t| {
+                JsonTemplate::from_value(t).map(|t| json!(t))
+            })?;
+            (config, SecretChange::Keep)
         }
         // URL flow Teams là bí mật (ai có URL là post được vào channel): chỉ lưu bản mã hoá.
         (_, Some(_)) => {
@@ -574,8 +602,17 @@ pub async fn test(user: CurrentUser, State(state): State<AppState>, Path(id): Pa
             route: None,
             owner: None,
         };
-        let message = send::build(&group, "test", state.channels.public_url.as_deref(), Utc::now());
+        let (public_url, now) = (state.channels.public_url.as_deref(), Utc::now());
+        let mut message = send::build(&group, "test", public_url, now);
         let config = destination.config.as_ref().map(|c| c.0.clone()).unwrap_or_default();
+        // Có mẫu riêng: dùng mẫu với dữ liệu mẫu. Đánh dấu để không nhầm với sự cố thật: tiêu đề thư có `[Tin thử]`,
+        // webhook có `event` = tin thử, `event_code` = test.
+        if let Some(raw) = send::custom_template(&destination.kind, &config) {
+            let event = if destination.kind == "email" { "opened" } else { "test" };
+            let vars = sample_vars(event, public_url, now);
+            send::apply_template(&mut message, &destination.kind, raw, &vars).map_err(AppError::BadRequest)?;
+            message.subject = format!("[Tin thử] {}", message.subject);
+        }
         send::to_channel(
             &state.channels,
             &send::http_client()?,
@@ -598,6 +635,70 @@ pub async fn test(user: CurrentUser, State(state): State<AppState>, Path(id): Pa
     audit::record(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(Json(result))
+}
+
+fn sample_vars(event: &str, public_url: Option<&str>, now: DateTime<Utc>) -> template::Vars {
+    let (group, details) = template::sample(event, now);
+    let url = send::group_url(&group, public_url);
+    template::vars(&group, &details, event, url.as_deref(), now)
+}
+
+fn check_preview_event(event: &str) -> AppResult<()> {
+    if ["opened", "severity_raised", "resolved"].contains(&event) {
+        return Ok(());
+    }
+    Err(AppError::BadRequest(
+        "event phải là opened, severity_raised hoặc resolved.".to_owned(),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct EmailPreviewInput {
+    subject: String,
+    body: String,
+    /// `opened` | `severity_raised` | `resolved`.
+    event: String,
+}
+
+/// Dựng thử mẫu email bằng dữ liệu mẫu, không gửi thư, không lưu. Cùng hàm dựng với lúc gửi thật.
+pub async fn email_preview(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Json(body): Json<EmailPreviewInput>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    check_preview_event(&body.event)?;
+    let vars = sample_vars(&body.event, state.channels.public_url.as_deref(), Utc::now());
+    let (subject, text, html) = Template::checked(&body.subject, &body.body)
+        .and_then(|t| t.render(&vars))
+        .map_err(AppError::BadRequest)?;
+    Ok(Json(json!({ "subject": subject, "text": text, "html": html })))
+}
+
+#[derive(Deserialize)]
+pub struct WebhookPreviewInput {
+    /// Body tự soạn; `null` / không gửi = body mặc định.
+    body: Option<String>,
+    /// `opened` | `severity_raised` | `resolved`.
+    event: String,
+}
+
+/// JSON webhook sẽ gửi, dựng bằng dữ liệu mẫu; không gọi URL nào.
+pub async fn webhook_preview(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Json(input): Json<WebhookPreviewInput>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    check_preview_event(&input.event)?;
+    let (public_url, now) = (state.channels.public_url.as_deref(), Utc::now());
+    let body = match &input.body {
+        Some(body) => JsonTemplate::checked(body)
+            .and_then(|t| t.render(&sample_vars(&input.event, public_url, now)))
+            .map_err(AppError::BadRequest)?,
+        None => send::build(&template::sample(&input.event, now).0, &input.event, public_url, now).json,
+    };
+    Ok(Json(json!({ "body": body })))
 }
 
 /// Đưa mọi lần gửi thất bại của Destination (loại gửi theo sự kiện) về hàng đợi để thử lại ngay, sau khi Admin đã sửa

@@ -2,7 +2,8 @@
 
 export type GroupStatus = 'firing' | 'acknowledged' | 'snoozed' | 'resolved';
 export type Severity = 'critical' | 'warning' | 'info';
-export type Heartbeat = 'live' | 'lost' | 'unknown';
+/** `off` = Integration tắt theo dõi heartbeat. */
+export type Heartbeat = 'live' | 'lost' | 'unknown' | 'off';
 
 export type Page<T> = { items: T[]; total: number };
 
@@ -171,6 +172,7 @@ export type Integration = {
   enabled: boolean;
   lastReceivedAt: string | null;
   lastHeartbeatAt: string | null;
+  heartbeatMonitored: boolean;
   heartbeat: Heartbeat;
   createdAt: string;
   firingAlerts: number;
@@ -265,6 +267,16 @@ export type ApiToken = {
 /** Token vừa tạo: `token` là bản rõ, chỉ trả đúng một lần. */
 export type CreatedApiToken = ApiToken & { token: string };
 
+/** Mẫu email: chữ thuần có biến `{{ten_bien}}`. */
+export type EmailTemplate = { subject: string; body: string };
+
+/** Body JSON tự soạn của webhook, lưu nguyên văn. */
+export type WebhookTemplate = { body: string };
+
+export type PreviewEvent = 'opened' | 'severity_raised' | 'resolved';
+
+export type EmailPreview = { subject: string; text: string; html: string };
+
 export type Destination = {
   id: string;
   name: string;
@@ -272,8 +284,8 @@ export type Destination = {
   /** Chỉ Telegram. */
   chatId: number | null;
   messageThreadId: number | null;
-  /** Chỉ Admin nhận (người dùng thường: `null`). email: `{ to }`; webhook: `{ url }`; loại khác: `{}`. */
-  config: { to?: string[]; url?: string } | null;
+  /** Chỉ Admin nhận (người dùng thường: `null`). email: `{ to, template? }`; webhook: `{ url, template? }`; loại khác: `{}`. */
+  config: { to?: string[]; template?: EmailTemplate | WebhookTemplate; url?: string } | null;
   /** Có secret đã lưu: HMAC (webhook) hoặc URL flow (msteams). Giá trị không bao giờ trả về. */
   hasSecret: boolean;
   enabled: boolean;

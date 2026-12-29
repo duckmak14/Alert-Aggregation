@@ -45,7 +45,7 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/alert-groups/{id}/unsilence` | 204: gỡ silence của app cho nhóm, nhóm về Firing |
 | GET | `/api/silences` | lọc `integrationId`, `state` (`active` mặc định, `expired`, `all`); silence đồng bộ từ Alertmanager, kèm `alertGroupId` / `alertGroupNumber` nếu do app tạo |
 | DELETE | `/api/silences/{integrationId}/{silenceId}` | Admin, gỡ silence bất kỳ (kể cả tạo ngoài app) |
-| GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất. Trường Silence sync: `alertmanagerUrl` (rỗng = tắt), `alertmanagerAuth` (`none`/`bearer`), `alertmanagerTokenKey`; chỉ đọc `alertmanagerTokenPresent`, `silenceSyncAt`, `silenceSyncError` |
+| GET / POST | `/api/integrations` | POST (Admin) trả `token` một lần duy nhất. `heartbeatMonitored` (mặc định `true`): theo dõi heartbeat. Trường Silence sync: `alertmanagerUrl` (rỗng = tắt), `alertmanagerAuth` (`none`/`bearer`), `alertmanagerTokenKey`; chỉ đọc `alertmanagerTokenPresent`, `silenceSyncAt`, `silenceSyncError` |
 | PATCH / DELETE | `/api/integrations/{id}` | Admin |
 | POST | `/api/integrations/{id}/rotate-token` | Admin, cấp token mới |
 | POST | `/api/integrations/{id}/test-alertmanager` | Admin, gọi `GET /api/v2/status` → `{ version, cluster, uptime }`, lỗi → 502 |
@@ -54,9 +54,11 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
 | POST | `/api/snapshots/{id}/replay` | Admin, xử lý lại |
-| GET / POST | `/api/destinations` | GET khi đăng nhập (trả `kind`, `hasSecret`, `failedDeliveries`, `lastError`, `activeStorm`; `config` chỉ trả cho Admin, người dùng thường nhận `null`). POST (Admin) `{ name, kind?, enabled?, minSeverity?, ... }`, `kind` mặc định `telegram`, không đổi sau khi tạo: `telegram` `{ chatId, messageThreadId?, stormThreshold?, stormWindowMinutes? }`; `email` `{ config: { to: [...] } }` (tối đa 10 địa chỉ, cần `Smtp__*`); `webhook` `{ config: { url }, secret? }` (`https://`, `http://` chỉ khi `Channels__AllowHttp=true`; `secret` cần `Channels__Secret`); `msteams` `{ config: { url } }` (URL flow Workflows, mã hoá bằng `Channels__Secret`, không bao giờ trả lại). `minSeverity`: `info` mặc định \| `warning` \| `critical` |
-| PATCH / DELETE | `/api/destinations/{id}` | Admin. PATCH như POST; gửi `kind` khác loại đang có → 400; `config` không gửi = giữ; `secret` (webhook): không gửi = giữ, `null` / `""` = xoá, chuỗi = đặt mới. Telegram hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`. DELETE trả 409 khi Route còn dùng |
+| GET / POST | `/api/destinations` | GET khi đăng nhập (trả `kind`, `hasSecret`, `failedDeliveries`, `lastError`, `activeStorm`; `config` chỉ trả cho Admin, người dùng thường nhận `null`). POST (Admin) `{ name, kind?, enabled?, minSeverity?, ... }`, `kind` mặc định `telegram`, không đổi sau khi tạo: `telegram` `{ chatId, messageThreadId?, stormThreshold?, stormWindowMinutes? }`; `email` `{ config: { to: [...], template? } }` (tối đa 10 địa chỉ, cần `Smtp__*`; `template` = `{ subject, body }`, xem mục Mẫu email); `webhook` `{ config: { url, template? }, secret? }` (`template` = `{ body }`, chuỗi JSON tự soạn; `https://`, `http://` chỉ khi `Channels__AllowHttp=true`; `secret` cần `Channels__Secret`); `msteams` `{ config: { url } }` (URL flow Workflows, mã hoá bằng `Channels__Secret`, không bao giờ trả lại). `minSeverity`: `info` mặc định \| `warning` \| `critical` |
+| PATCH / DELETE | `/api/destinations/{id}` | Admin. PATCH như POST; gửi `kind` khác loại đang có → 400; `config` không gửi = giữ; email / webhook gửi `config` không có `template` = giữ mẫu cũ, `template: null` = về mẫu mặc định; `secret` (webhook): không gửi = giữ, `null` / `""` = xoá, chuỗi = đặt mới. Telegram hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`. DELETE trả 409 khi Route còn dùng |
 | POST | `/api/destinations/{id}/test` · `/retry-failed` | Admin. Gửi tin thử ngay, kể cả Destination đang tắt (Telegram cần `Telegram__BotToken`, thành công thì mở lại tin bị chặn); lỗi gửi trả về trong `message`. `/retry-failed`: đưa mọi lần gửi `failed` (loại gửi theo sự kiện) về hàng đợi → `{ requeued }` |
+| POST | `/api/destinations/email-preview` | Admin. `{ subject, body, event }` (`opened` / `severity_raised` / `resolved`) → `{ subject, text, html }` dựng bằng dữ liệu mẫu, không gửi thư |
+| POST | `/api/destinations/webhook-preview` | Admin. `{ body, event }` (`body: null` = body mặc định) → `{ body }` là JSON sẽ gửi, dựng bằng dữ liệu mẫu, không gọi URL nào |
 | GET | `/api/alert-groups/{id}/deliveries` | Lần gửi Email / Webhook / Teams của nhóm, cũ trước: `{ id, destinationId, destination, kind, event, status, attempts, lastError, createdAt, sentAt }` |
 | GET / POST | `/api/oncall/schedules` | GET khi đăng nhập (kèm `current`, `next`, `members`, `routes`); POST (Admin) `{ name, memberIds, shiftDays?, handoffTime?, startDate? }` |
 | PATCH / DELETE | `/api/oncall/schedules/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
@@ -116,7 +118,7 @@ dùng Incident đang mở duy nhất của chat). Bot ở privacy mode vẫn nh�
 Tạo trên web (Destinations, chọn loại), gắn vào Route như Destination Telegram. Gửi khi nhóm mở / mở lại, tăng mức,
 resolve (chỉ Destination đã từng được báo); worker nền thử lại lỗi tạm (mạng, 5xx, 429, SMTP 4xx) tối đa 6 lần, lỗi cấu hình
 (4xx, SMTP 5xx) đánh dấu `failed` ngay. Không có tin sống, nút bấm, tóm tắt bão hay tin Incident (chỉ Telegram).
-- Webhook: POST JSON v1, ký `X-AA-Signature: sha256=HMAC(secret, X-AA-Timestamp + "." + body)` khi có secret.
+- Webhook: POST JSON v1 (hoặc body tự soạn, xem dưới), ký `X-AA-Signature: sha256=HMAC(secret, X-AA-Timestamp + "." + body)` khi có secret.
 - MS Teams: trong channel Teams chọn Workflows → mẫu "Post to a channel when a webhook request is received", chép URL
   HTTP POST vào Destination. Backend POST Adaptive Card 1.4 (tiêu đề theo mức, các trường của nhóm, nút mở web khi có
   `PublicUrl`). Ai có URL là post được vào channel: URL được mã hoá, không trả ra API — cần `Channels__Secret`.
@@ -132,6 +134,69 @@ Thiết kế: [design/plans/destination-kinds.md](../design/plans/destination-ki
 | `PublicUrl` | rỗng | Gốc URL web để dựng link `/dashboard/alerts/{id}` trong thư và payload; thiếu thì bỏ link |
 | `Channels__RatePerMinute` | `30` | Số lần gửi tối đa mỗi Destination (loại gửi theo sự kiện) mỗi phút (mỗi replica); vượt thì chờ, không tính là lỗi |
 | `Channels__AllowHttp` | `false` | Cho phép URL webhook / Teams `http://` (chỉ dev) |
+
+### Mẫu email riêng cho từng Destination
+
+Trong form Destination loại Email, **Mẫu thư** chọn Mặc định, OM, AM, Quản lý hoặc Tự soạn, rồi sửa tiêu đề (tối đa 200 ký tự) và nội dung
+(tối đa 5000 ký tự). Muốn mỗi bên nhận một kiểu thư: tạo mỗi bên một Destination rồi gắn tất cả vào Route (tối đa 5).
+
+Mẫu là chữ thuần, biến viết `{{ten_bien}}`; không có điều kiện, vòng lặp hay HTML. Sai tên biến hoặc thiếu `}}` thì API trả 400.
+
+| Biến | Giá trị |
+|---|---|
+| `number`, `title` | Số và tên nhóm |
+| `event` | mở / tăng mức / đã xử lý / tin thử |
+| `event_code`, `status_code` | Mã cho máy đọc: `opened` / `severity_raised` / `resolved` / `test`; `firing` / `acknowledged` / `snoozed` / `resolved` |
+| `label.<tên>` | Giá trị của label đó trong các alert của nhóm, gồm Static label của Integration; nhiều giá trị khác nhau thì nối bằng dấu phẩy |
+| `severity`, `status` | Mức (chữ hoa); đang xảy ra / đang xử lý / tạm hoãn / đã xử lý |
+| `route`, `owner`, `firing_count` | Route, người nhận xử lý, số alert đang firing |
+| `integrations`, `clusters`, `namespaces` | Các giá trị khác nhau trong nhóm. Cluster lấy từ label `ocp_cluster`, không có thì `cluster` |
+| `started_at`, `resolved_at`, `duration` | Lúc tạo nhóm, lúc xử lý xong (giờ VN), thời lượng. Nhóm mở lại tính từ lần tạo đầu tiên |
+| `summary` | Annotation `summary` của alert đầu tiên có trường này |
+| `alerts` | Tối đa 20 alert: tên, instance, namespace, summary, giờ bắt đầu. Nhóm còn mở chỉ liệt kê alert đang firing |
+| `url` | Link tới nhóm, cần `PublicUrl` |
+
+Không có giá trị thì hiện `—`. **Gửi thử** dùng mẫu đã lưu với dữ liệu mẫu, tiêu đề có `[Tin thử]`. Mẫu trong DB bị hỏng thì gửi bằng mẫu mặc
+định và ghi log cảnh báo.
+
+**Tiêu đề theo từng hệ thống:** đặt Static label cho mỗi Integration, vd. `system=Core Banking`, rồi dùng chung một tiêu đề
+`[{{label.system}}] {{title}} - {{event}}`. Static label chỉ gắn vào alert nhận sau khi đặt.
+Thêm label đó vào **Group key** của Route (vd. `alertname, system`): Route chỉ gom theo `alertname` thì hai hệ thống cùng tên alert nằm
+chung một nhóm, chỉ có một tin và biến hiện cả hai giá trị.
+
+### Body riêng cho từng Destination Webhook
+
+Body mặc định:
+
+```json
+{
+  "version": 1,
+  "event": "opened",
+  "occurredAt": "2026-12-29T05:10:00+00:00",
+  "group": {
+    "number": 128, "title": "DiskFull", "status": "firing", "severity": "critical", "route": "Production",
+    "owner": null, "firingCount": 2, "url": "https://<PublicUrl>/dashboard/alerts/<id>"
+  }
+}
+```
+
+Chọn **Mẫu body → Tự soạn** để đổi, vd.:
+
+```json
+{
+  "event": "{{event_code}}",
+  "title": "[{{label.system}}] {{title}} - {{event}}",
+  "severity": "{{severity}}",
+  "description": "{{summary}}\n{{alerts}}",
+  "link": "{{url}}"
+}
+```
+
+- Body là object hoặc mảng JSON, tối đa 10000 ký tự. Biến (cùng bảng ở trên) chỉ đặt trong chuỗi, không đặt trong tên trường; mọi biến
+  ra dạng chuỗi, kể cả số.
+- Trường chỉ gồm một biến không có giá trị thì là `""`; biến nằm giữa chữ khác thì hiện `—`.
+- **Gửi thử** gửi dữ liệu mẫu tới URL thật, với `event` = `tin thử`, `event_code` = `test`. Body không có hai biến này thì bên nhận không phân
+  biệt được tin thử.
 
 ## Silence sync (L2 giai đoạn 3)
 
@@ -155,6 +220,38 @@ receivers:
 ## Heartbeat
 
 Gửi alert `Watchdog` (luôn firing) tới cùng receiver, `repeat_interval: 1m`. Không nhận Watchdog trong 5 phút → Integration báo "mất heartbeat". Watchdog không được lưu thành alert.
+
+### Tắt theo dõi cho một Integration
+
+Nguồn không gửi `Watchdog`, hoặc đã có cách giám sát khác: tắt **Theo dõi heartbeat** trong form Sửa Integration. Integration vẫn nhận
+alert và gửi tin như thường, chỉ khác:
+
+- Không tạo `HeartbeatLost`; cái đang firing tự resolve sau tối đa khoảng 30 giây.
+- Web hiện "Không theo dõi". Không còn dòng trong `alert_api_integration_heartbeat_age_seconds`, nên Checkmk và dead man's switch thôi
+  theo dõi. Nếu `INTEGRATIONS` của dead man's switch chỉ khớp Integration này thì sửa file env trước khi tắt.
+- Bật lại khi nguồn đã ngừng gửi quá 5 phút thì có `HeartbeatLost` ngay.
+
+### Nguồn không phải Alertmanager (script, `curl`)
+
+App không phân biệt ai gửi: alert tên đúng `Watchdog`, `status` là `firing`, dùng token của Integration nào thì tính heartbeat cho
+Integration đó. Nguồn tự viết muốn được theo dõi thì gửi thêm tin này đều đặn, dưới 5 phút một lần (nên mỗi phút):
+
+```bash
+#!/usr/bin/env bash
+TOKEN=$(cat /etc/aa-token)   # file quyền 600, chứa token của Integration
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+curl -fsS --max-time 10 http://<backend>/api/webhook/alertmanager \
+  -H @- -H 'Content-Type: application/json' \
+  -d '{"status":"firing","alerts":[{"status":"firing","labels":{"alertname":"Watchdog"},"startsAt":"'"$now"'"}]}' \
+  <<<"Authorization: Bearer $TOKEN"
+```
+
+- Token đi qua stdin (`-H @-`, cần curl ≥ 7.55) nên không lộ trong `ps`. Không gửi `groupKey`, để tin này không ảnh hưởng alert khác.
+- Script giám sát chạy định kỳ dưới 5 phút: đặt lệnh gửi ở **cuối** chính script đó, chỉ gửi khi đã kiểm xong. Script hỏng thì heartbeat
+  cũng dừng. Đặt ở cron riêng thì heartbeat chỉ chứng minh máy nguồn, mạng và token còn tốt.
+- Nguồn chỉ gửi khi có sự kiện: không cần gửi `Watchdog`. Integration chưa từng gửi `Watchdog` hiện "Chưa có heartbeat", không bị báo
+  `HeartbeatLost`, không có trong `/metrics`, nên Checkmk và dead man's switch cũng không theo dõi.
+- Đã gửi một lần thì phải gửi đều: dừng quá 5 phút là có `HeartbeatLost`. Muốn ngừng hẳn thì tắt theo dõi heartbeat như trên.
 
 ## Giám sát chính Alert Aggregation
 

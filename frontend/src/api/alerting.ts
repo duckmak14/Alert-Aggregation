@@ -19,14 +19,18 @@ import type {
   Postmortem,
   Destination,
   Integration,
+  EmailPreview,
+  PreviewEvent,
   OncallShifts,
   GroupCommand,
+  EmailTemplate,
   RecoveryCodes,
   ApiTokenScope,
   IncidentStatus,
   OncallSchedule,
   OncallOverride,
   DestinationKind,
+  WebhookTemplate,
   IncidentDetails,
   CreatedApiToken,
   RouteTestResult,
@@ -107,6 +111,7 @@ export type IntegrationInput = {
   environment?: string;
   description?: string;
   staticLabels?: Record<string, string>;
+  heartbeatMonitored?: boolean;
   enabled?: boolean;
   /** Chuỗi rỗng = bỏ cấu hình. */
   alertmanagerUrl?: string;
@@ -408,8 +413,11 @@ export type DestinationInput = {
   /** Chỉ Telegram. */
   chatId: number;
   messageThreadId: number | null;
-  /** email: `{ to }`; webhook / msteams: `{ url }`. Không gửi = giữ nguyên (URL Teams không bao giờ trả về). */
-  config: { to?: string[]; url?: string };
+  /**
+   * email: `{ to, template }` (`template: null` = mẫu mặc định); webhook: `{ url, template }`; msteams: `{ url }`.
+   * Không gửi = giữ nguyên (URL Teams không bao giờ trả về).
+   */
+  config: { to?: string[]; template?: EmailTemplate | WebhookTemplate | null; url?: string };
   /** Chỉ webhook. `undefined` = giữ; `null` = xoá; chuỗi = đặt mới. */
   secret?: string | null;
   enabled: boolean;
@@ -432,6 +440,18 @@ export async function deleteDestination(id: string) {
 /** Gửi tin thử ngay (kể cả khi Destination đang tắt); lỗi gửi trả về qua `message`. */
 export async function testDestination(id: string) {
   const res = await axios.post<{ messageId?: number; ok?: boolean }>(endpoints.destinations.test(id));
+  return res.data;
+}
+
+/** Dựng thử mẫu email bằng dữ liệu mẫu; không gửi thư. */
+export async function previewEmail(input: EmailTemplate & { event: PreviewEvent }) {
+  const res = await axios.post<EmailPreview>(endpoints.destinations.emailPreview, input);
+  return res.data;
+}
+
+/** JSON webhook sẽ gửi, dựng bằng dữ liệu mẫu; `body: null` = body mặc định. Không gọi URL nào. */
+export async function previewWebhook(input: { body: string | null; event: PreviewEvent }) {
+  const res = await axios.post<{ body: unknown }>(endpoints.destinations.webhookPreview, input);
   return res.data;
 }
 
