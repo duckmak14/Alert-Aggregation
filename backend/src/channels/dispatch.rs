@@ -2,7 +2,7 @@
 //! transaction, rồi ghi kết quả. Giới hạn tốc độ theo kênh (`Channels:RatePerMinute`) giữ trong bộ nhớ của tiến trình:
 //! nhiều replica thì mỗi replica có giới hạn riêng.
 use super::send::{self, GroupInfo, Message, SendError};
-use super::template::{self, Template};
+use super::template;
 use crate::config::ChannelsConfig;
 use chrono::Utc;
 use serde_json::Value;
@@ -161,15 +161,14 @@ async fn deliver(d: &Dispatcher, row: &Claimed) -> anyhow::Result<Result<(), Sen
     };
     let (public_url, now) = (d.settings.public_url.as_deref(), Utc::now());
     let mut message = send::build(&group, &row.event, public_url, now);
-    if row.kind == "email"
-        && let Some(raw) = row.config.get("template").filter(|t| !t.is_null())
+    if let Some(raw) = send::custom_template(&row.kind, &row.config)
         && let Some(details) = template::load(&d.pool, row.alert_group_id).await?
     {
-        // Mẫu đã kiểm lúc lưu; nếu vẫn hỏng (sửa tay trong DB) thì gửi thư mặc định, không để mất cảnh báo.
-        let applied = Template::from_value(raw)
-            .and_then(|t| send::apply_template(&mut message, &t, &group, &details, &row.event, public_url, now));
-        if let Err(error) = applied {
-            tracing::warn!(channel = %row.name, error = %error, "mẫu email hỏng, gửi bằng mẫu mặc định");
+        // Mẫu đã kiểm lúc lưu; nếu vẫn hỏng (sửa tay trong DB) thì gửi tin mặc định, không để mất cảnh báo.
+        let url = send::group_url(&group, public_url);
+        let vars = template::vars(&group, &details, &row.event, url.as_deref(), now);
+        if let Err(error) = send::apply_template(&mut message, &row.kind, raw, &vars) {
+            tracing::warn!(channel = %row.name, error = %error, "mẫu riêng hỏng, gửi bằng mẫu mặc định");
         }
     }
     Ok(send_to(d, row, &message).await)

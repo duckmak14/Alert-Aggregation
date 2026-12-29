@@ -1,8 +1,13 @@
-import type { EmailTemplate } from 'src/types/alerting';
+import type { PreviewEvent, EmailTemplate } from 'src/types/alerting';
 
-// Biến và mẫu có sẵn của email. Danh sách biến khớp `VARS` trong backend/src/channels/template.rs.
+// Biến (dùng chung cho email và webhook) và mẫu có sẵn của email. Danh sách biến khớp `VARS` trong backend/src/channels/template.rs.
 
-export const EMAIL_VARIABLES: { name: string; label: string }[] = [
+export const TEMPLATE_VARIABLES: { name: string; label: string; hint?: string }[] = [
+  {
+    name: 'label.system',
+    label: 'Label theo tên',
+    hint: '{{label.system}} — đổi "system" thành tên label của bạn (kể cả Static label của Integration)',
+  },
   { name: 'number', label: 'Số nhóm' },
   { name: 'title', label: 'Tên cảnh báo' },
   { name: 'event', label: 'Sự kiện (mở / tăng mức / đã xử lý)' },
@@ -19,8 +24,16 @@ export const EMAIL_VARIABLES: { name: string; label: string }[] = [
   { name: 'duration', label: 'Kéo dài' },
   { name: 'owner', label: 'Người nhận xử lý' },
   { name: 'route', label: 'Route' },
+  { name: 'event_code', label: 'Mã sự kiện', hint: '{{event_code}}: opened / severity_raised / resolved' },
+  { name: 'status_code', label: 'Mã trạng thái', hint: '{{status_code}}: firing / acknowledged / snoozed / resolved' },
   { name: 'url', label: 'Link tới nhóm' },
 ];
+
+export const PREVIEW_EVENTS: Record<PreviewEvent, string> = {
+  opened: 'Mở',
+  severity_raised: 'Tăng mức',
+  resolved: 'Đã xử lý',
+};
 
 export type PresetKey = 'om' | 'am' | 'manager' | 'custom';
 

@@ -270,7 +270,10 @@ export type CreatedApiToken = ApiToken & { token: string };
 /** Mẫu email: chữ thuần có biến `{{ten_bien}}`. */
 export type EmailTemplate = { subject: string; body: string };
 
-export type EmailEvent = 'opened' | 'severity_raised' | 'resolved';
+/** Body JSON tự soạn của webhook, lưu nguyên văn. */
+export type WebhookTemplate = { body: string };
+
+export type PreviewEvent = 'opened' | 'severity_raised' | 'resolved';
 
 export type EmailPreview = { subject: string; text: string; html: string };
 
@@ -281,8 +284,8 @@ export type Destination = {
   /** Chỉ Telegram. */
   chatId: number | null;
   messageThreadId: number | null;
-  /** Chỉ Admin nhận (người dùng thường: `null`). email: `{ to, template? }`; webhook: `{ url }`; loại khác: `{}`. */
-  config: { to?: string[]; template?: EmailTemplate; url?: string } | null;
+  /** Chỉ Admin nhận (người dùng thường: `null`). email: `{ to, template? }`; webhook: `{ url, template? }`; loại khác: `{}`. */
+  config: { to?: string[]; template?: EmailTemplate | WebhookTemplate; url?: string } | null;
   /** Có secret đã lưu: HMAC (webhook) hoặc URL flow (msteams). Giá trị không bao giờ trả về. */
   hasSecret: boolean;
   enabled: boolean;

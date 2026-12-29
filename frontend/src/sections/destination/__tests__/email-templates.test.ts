@@ -1,10 +1,17 @@
 import { it, expect, describe } from 'vitest';
 
-import { isEdited, presetOf, EMAIL_PRESETS, templateValid, insertVariable, EMAIL_VARIABLES } from '../email-templates';
+import {
+  isEdited,
+  presetOf,
+  EMAIL_PRESETS,
+  templateValid,
+  insertVariable,
+  TEMPLATE_VARIABLES,
+} from '../email-templates';
 
 describe('email templates', () => {
   it('mẫu có sẵn chỉ dùng biến đã khai báo', () => {
-    const known = EMAIL_VARIABLES.map((v) => v.name);
+    const known = TEMPLATE_VARIABLES.map((v) => v.name);
     Object.values(EMAIL_PRESETS).forEach((t) => {
       const used = [...`${t.subject}\n${t.body}`.matchAll(/\{\{(.*?)\}\}/g)].map((m) => m[1]);
       expect(used.length).toBeGreaterThan(0);

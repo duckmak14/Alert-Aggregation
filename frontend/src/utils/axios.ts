@@ -123,6 +123,7 @@ export const endpoints = {
     details: (id: string) => `/api/destinations/${id}`,
     test: (id: string) => `/api/destinations/${id}/test`,
     emailPreview: '/api/destinations/email-preview',
+    webhookPreview: '/api/destinations/webhook-preview',
     retryFailed: (id: string) => `/api/destinations/${id}/retry-failed`,
     deliveries: (groupId: string) => `/api/alert-groups/${groupId}/deliveries`,
   },

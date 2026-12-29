@@ -3,7 +3,7 @@
 //! Lỗi được phân loại `Fatal` (cấu hình sai, dừng thử) / `Transient` (mạng, 5xx, 429: thử lại). Không log URL, secret,
 //! mật khẩu SMTP.
 use crate::channels::crypto;
-use crate::channels::template::{self, Details, Template};
+use crate::channels::template::{JsonTemplate, Template, Vars};
 use crate::config::{ChannelsConfig, SmtpConfig, SmtpTls};
 use crate::messenger::render::escape;
 use chrono::{DateTime, Utc};
@@ -65,23 +65,25 @@ fn event_label(event: &str) -> &'static str {
     }
 }
 
-fn group_url(group: &GroupInfo, public_url: Option<&str>) -> Option<String> {
+pub fn group_url(group: &GroupInfo, public_url: Option<&str>) -> Option<String> {
     public_url.map(|base| format!("{base}/dashboard/alerts/{}", group.id))
 }
 
-/// Thay tiêu đề và nội dung thư mặc định bằng mẫu riêng của Destination.
-pub fn apply_template(
-    message: &mut Message,
-    template: &Template,
-    group: &GroupInfo,
-    details: &Details,
-    event: &str,
-    public_url: Option<&str>,
-    at: DateTime<Utc>,
-) -> Result<(), String> {
-    let url = group_url(group, public_url);
-    let vars = template::vars(group, details, event, url.as_deref(), at);
-    (message.subject, message.text, message.html) = template.render(&vars)?;
+/// Mẫu riêng của Destination, `None` = tin mặc định. Chỉ Email và Webhook có mẫu.
+pub fn custom_template<'a>(kind: &str, config: &'a Value) -> Option<&'a Value> {
+    matches!(kind, "email" | "webhook")
+        .then(|| config.get("template"))
+        .flatten()
+        .filter(|t| !t.is_null())
+}
+
+/// Thay nội dung mặc định bằng mẫu riêng. Mẫu hỏng thì `message` giữ nguyên.
+pub fn apply_template(message: &mut Message, kind: &str, raw: &Value, vars: &Vars) -> Result<(), String> {
+    if kind == "webhook" {
+        message.json = JsonTemplate::from_value(raw)?.render(vars)?;
+    } else {
+        (message.subject, message.text, message.html) = Template::from_value(raw)?.render(vars)?;
+    }
     Ok(())
 }
 
