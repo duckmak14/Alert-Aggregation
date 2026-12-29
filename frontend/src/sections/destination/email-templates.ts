@@ -35,41 +35,10 @@ export const PREVIEW_EVENTS: Record<PreviewEvent, string> = {
   resolved: 'Đã xử lý',
 };
 
-export type PresetKey = 'om' | 'am' | 'manager' | 'custom';
+export type PresetKey = 'custom';
 
 /** `custom` là chữ khởi đầu của "Tự soạn", gần giống thư mặc định. */
 export const EMAIL_PRESETS: Record<PresetKey, EmailTemplate> = {
-  om: {
-    subject: '[{{severity}}] #{{number}} {{title}} - {{event}}',
-    body: `{{title}} ({{severity}}) - {{event}}
-Nguồn: {{integrations}} / Cluster: {{clusters}} / Namespace: {{namespaces}}
-Bắt đầu: {{started_at}}
-Alert đang firing: {{firing_count}}
-
-{{alerts}}
-
-Người xử lý: {{owner}}
-Chi tiết: {{url}}`,
-  },
-  am: {
-    subject: '[{{event}}] Sự cố {{title}} trên {{clusters}}',
-    body: `Hệ thống ảnh hưởng: {{clusters}}
-Vấn đề: {{summary}}
-Mức độ: {{severity}}
-Trạng thái: {{status}}
-Bắt đầu: {{started_at}}
-Người xử lý: {{owner}}
-
-Chi tiết: {{url}}`,
-  },
-  manager: {
-    subject: '{{title}}: {{status}}',
-    body: `Sự cố: {{title}}
-Mức độ: {{severity}}
-Trạng thái: {{status}}
-Thời gian: {{started_at}} (kéo dài {{duration}})
-Người phụ trách: {{owner}}`,
-  },
   custom: {
     subject: '[{{severity}}] #{{number}} {{title}} - {{event}}',
     body: `Nhóm cảnh báo #{{number}}: {{title}}
@@ -83,23 +52,15 @@ Xem: {{url}}`,
   },
 };
 
-const PRESET_KEYS: PresetKey[] = ['om', 'am', 'manager'];
-
-/** Mẫu đang dùng: chữ khớp hẳn một mẫu có sẵn thì là mẫu đó, đã sửa thì là `custom`. */
+/** Mẫu đang dùng: không có mẫu riêng là `default`, có thì là `custom` (Tự soạn). */
 export function presetOf(template: EmailTemplate | null): PresetKey | 'default' {
-  if (!template) return 'default';
-  return (
-    PRESET_KEYS.find(
-      (key) => EMAIL_PRESETS[key].subject === template.subject && EMAIL_PRESETS[key].body === template.body
-    ) ?? 'custom'
-  );
+  return template ? 'custom' : 'default';
 }
 
-/** Có chữ do người dùng tự sửa (chọn mẫu khác sẽ mất). */
+/** Có chữ do người dùng tự sửa (về Mặc định sẽ mất). */
 export function isEdited(template: EmailTemplate | null) {
   return (
     !!template &&
-    presetOf(template) === 'custom' &&
     (template.subject !== EMAIL_PRESETS.custom.subject || template.body !== EMAIL_PRESETS.custom.body)
   );
 }

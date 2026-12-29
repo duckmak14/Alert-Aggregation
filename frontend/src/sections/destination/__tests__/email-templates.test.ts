@@ -19,13 +19,13 @@ describe('email templates', () => {
     });
   });
 
-  it('nhận ra mẫu đang dùng và chữ tự sửa', () => {
+  it('chỉ có Mặc định và Tự soạn; nhận ra chữ tự sửa', () => {
+    expect(Object.keys(EMAIL_PRESETS)).toEqual(['custom']);
     expect(presetOf(null)).toBe('default');
-    expect(presetOf({ ...EMAIL_PRESETS.am })).toBe('am');
     expect(presetOf(EMAIL_PRESETS.custom)).toBe('custom');
-    const edited = { ...EMAIL_PRESETS.om, subject: 'khác' };
+    const edited = { ...EMAIL_PRESETS.custom, subject: 'khác' };
     expect(presetOf(edited)).toBe('custom');
-    expect([null, EMAIL_PRESETS.om, EMAIL_PRESETS.custom, edited].map(isEdited)).toEqual([false, false, false, true]);
+    expect([null, EMAIL_PRESETS.custom, edited].map(isEdited)).toEqual([false, false, true]);
   });
 
   it('chèn biến vào vị trí con trỏ, thay đoạn đang chọn', () => {
@@ -36,6 +36,6 @@ describe('email templates', () => {
   it('tiêu đề và nội dung không được trống', () => {
     expect(templateValid(null)).toBe(true);
     expect(templateValid({ subject: ' ', body: 'x' })).toBe(false);
-    expect(templateValid(EMAIL_PRESETS.manager)).toBe(true);
+    expect(templateValid(EMAIL_PRESETS.custom)).toBe(true);
   });
 });

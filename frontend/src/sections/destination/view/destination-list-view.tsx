@@ -60,9 +60,9 @@ type FormState = {
   stormThreshold: string;
   stormWindowMinutes: string;
   minSeverity: Severity;
-  /** Email: mỗi dòng hoặc cách nhau dấu phẩy một địa chỉ. */
+  /** Mail: mỗi dòng hoặc cách nhau dấu phẩy một địa chỉ. */
   recipients: string;
-  /** Email: mẫu thư riêng; `null` = mẫu mặc định. */
+  /** Mail: mẫu thư riêng; `null` = mẫu mặc định. */
   template: EmailTemplate | null;
   /** Webhook: body JSON tự soạn; `null` = body mặc định. */
   webhookBody: string | null;
@@ -81,7 +81,7 @@ const MIN_SEVERITY: Record<Severity, string> = {
 
 const KIND_LABEL: Record<DestinationKind, string> = {
   telegram: 'Telegram',
-  email: 'Email',
+  email: 'Mail',
   webhook: 'Webhook',
   msteams: 'MS Teams',
 };
@@ -444,7 +444,7 @@ export function DestinationListView() {
 
       <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
         Nơi nhận tin của Alert Group; gán cho Route ở màn Routes. Telegram: mỗi nhóm có một tin gốc được sửa theo trạng
-        thái, có nút xử lý, tóm tắt bão và tin Incident. Email, Webhook, MS Teams: gửi một tin khi nhóm mở, tăng mức
+        thái, có nút xử lý, tóm tắt bão và tin Incident. Mail, Webhook, MS Teams: gửi một tin khi nhóm mở, tăng mức
         hoặc được xử lý xong, chỉ một chiều.
       </Typography>
 
@@ -476,7 +476,7 @@ export function DestinationListView() {
               helperText={isNew ? undefined : 'Không đổi loại; tạo Destination mới nếu cần.'}
             >
               <MenuItem value="telegram">Telegram (chat / topic)</MenuItem>
-              <MenuItem value="email">Email (SMTP)</MenuItem>
+              <MenuItem value="email">Mail (SMTP)</MenuItem>
               <MenuItem value="webhook">Webhook (HTTP POST JSON)</MenuItem>
               <MenuItem value="msteams">MS Teams (Workflows)</MenuItem>
             </TextField>
@@ -623,7 +623,7 @@ export function DestinationListView() {
         onClose={() => setRemoving(null)}
         cancelText="Huỷ"
         title={`Xoá Destination ${removing?.name}?`}
-        content="Đang được Route dùng thì không xoá được. Tin Telegram đã gửi vẫn ở lại trong chat nhưng không được cập nhật nữa; lần gửi Email / Webhook / Teams đang chờ bị xoá."
+        content="Đang được Route dùng thì không xoá được. Tin Telegram đã gửi vẫn ở lại trong chat nhưng không được cập nhật nữa; lần gửi Mail / Webhook / Teams đang chờ bị xoá."
         action={
           <Button
             variant="contained"

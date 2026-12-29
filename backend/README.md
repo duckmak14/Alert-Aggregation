@@ -137,7 +137,7 @@ Thiết kế: [design/plans/destination-kinds.md](../design/plans/destination-ki
 
 ### Mẫu email riêng cho từng Destination
 
-Trong form Destination loại Email, **Mẫu thư** chọn Mặc định, OM, AM, Quản lý hoặc Tự soạn, rồi sửa tiêu đề (tối đa 200 ký tự) và nội dung
+Trong form Destination loại Mail (`kind=email`), **Mẫu thư** chọn Mặc định hoặc Tự soạn, rồi sửa tiêu đề (tối đa 200 ký tự) và nội dung
 (tối đa 5000 ký tự). Muốn mỗi bên nhận một kiểu thư: tạo mỗi bên một Destination rồi gắn tất cả vào Route (tối đa 5).
 
 Mẫu là chữ thuần, biến viết `{{ten_bien}}`; không có điều kiện, vòng lặp hay HTML. Sai tên biến hoặc thiếu `}}` thì API trả 400.
