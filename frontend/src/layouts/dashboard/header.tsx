@@ -16,7 +16,6 @@ import { useSettingsContext } from 'src/components/settings';
 import { NAV, HEADER } from '../config-layout';
 import SettingsButton from '../common/settings-button';
 import AccountPopover from '../common/account-popover';
-import LanguagePopover from '../common/language-popover';
 
 // ----------------------------------------------------------------------
 
@@ -75,7 +74,6 @@ export default function Header({ onOpenNav }: Props) {
             alignItems: "center",
             justifyContent: "flex-end"
           }}>
-          <LanguagePopover />
           <SettingsButton />
           <AccountPopover />
         </Stack>
