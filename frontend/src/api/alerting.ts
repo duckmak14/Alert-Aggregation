@@ -16,11 +16,14 @@ import type {
   UserOption,
   AlertGroup,
   AuditEntry,
+  EmailEvent,
   Postmortem,
   Destination,
   Integration,
+  EmailPreview,
   OncallShifts,
   GroupCommand,
+  EmailTemplate,
   RecoveryCodes,
   ApiTokenScope,
   IncidentStatus,
@@ -409,8 +412,11 @@ export type DestinationInput = {
   /** Chỉ Telegram. */
   chatId: number;
   messageThreadId: number | null;
-  /** email: `{ to }`; webhook / msteams: `{ url }`. Không gửi = giữ nguyên (URL Teams không bao giờ trả về). */
-  config: { to?: string[]; url?: string };
+  /**
+   * email: `{ to, template }` (`template: null` = mẫu mặc định); webhook / msteams: `{ url }`.
+   * Không gửi = giữ nguyên (URL Teams không bao giờ trả về).
+   */
+  config: { to?: string[]; template?: EmailTemplate | null; url?: string };
   /** Chỉ webhook. `undefined` = giữ; `null` = xoá; chuỗi = đặt mới. */
   secret?: string | null;
   enabled: boolean;
@@ -433,6 +439,12 @@ export async function deleteDestination(id: string) {
 /** Gửi tin thử ngay (kể cả khi Destination đang tắt); lỗi gửi trả về qua `message`. */
 export async function testDestination(id: string) {
   const res = await axios.post<{ messageId?: number; ok?: boolean }>(endpoints.destinations.test(id));
+  return res.data;
+}
+
+/** Dựng thử mẫu email bằng dữ liệu mẫu; không gửi thư. */
+export async function previewEmail(input: EmailTemplate & { event: EmailEvent }) {
+  const res = await axios.post<EmailPreview>(endpoints.destinations.emailPreview, input);
   return res.data;
 }
 

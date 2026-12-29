@@ -42,7 +42,10 @@ import { ConfirmDialog } from 'src/components/custom-dialog';
 import { useSettingsContext } from 'src/components/settings';
 import CustomBreadcrumbs from 'src/components/custom-breadcrumbs';
 
-import type { Severity, Destination, DestinationKind } from 'src/types/alerting';
+import type { Severity, Destination, EmailTemplate, DestinationKind } from 'src/types/alerting';
+
+import { templateValid } from '../email-templates';
+import { EmailTemplateFields } from '../email-template-fields';
 
 // ----------------------------------------------------------------------
 
@@ -57,6 +60,8 @@ type FormState = {
   minSeverity: Severity;
   /** Email: mỗi dòng hoặc cách nhau dấu phẩy một địa chỉ. */
   recipients: string;
+  /** Email: mẫu thư riêng; `null` = mẫu mặc định. */
+  template: EmailTemplate | null;
   /** Webhook: URL (hiện lại khi sửa). MS Teams: URL flow, rỗng = giữ nguyên khi sửa. */
   url: string;
   /** Webhook: chuỗi mới = đặt secret; rỗng = giữ nguyên (khi sửa). */
@@ -94,6 +99,7 @@ const EMPTY: FormState = {
   stormWindowMinutes: '5',
   minSeverity: 'info',
   recipients: '',
+  template: null,
   url: '',
   secret: '',
   clearSecret: false,
@@ -173,6 +179,7 @@ export function DestinationListView() {
             stormWindowMinutes: String(row.stormWindowMinutes),
             minSeverity: row.minSeverity,
             recipients: (row.config?.to ?? []).join('\n'),
+            template: row.config?.template ?? null,
             url: row.kind === 'webhook' ? (row.config?.url ?? '') : '',
           }
     );
@@ -190,7 +197,7 @@ export function DestinationListView() {
           inRange(form.stormWindowMinutes, 1, 60)
         );
       case 'email':
-        return recipientsValid(list);
+        return recipientsValid(list) && templateValid(form.template);
       case 'webhook':
         return URL_PATTERN.test(url);
       default:
@@ -217,7 +224,7 @@ export function DestinationListView() {
           stormWindowMinutes: Number(form.stormWindowMinutes),
         };
       case 'email':
-        return { ...base, config: { to: list } };
+        return { ...base, config: { to: list, template: form.template } };
       case 'webhook': {
         // Secret: chỉ gửi khi có thay đổi. `undefined` = giữ nguyên.
         let secret: string | null | undefined;
@@ -489,15 +496,21 @@ export function DestinationListView() {
             )}
 
             {form.kind === 'email' && (
-              <TextField
-                label="Người nhận"
-                multiline
-                minRows={2}
-                value={form.recipients}
-                onChange={(e) => setForm({ ...form, recipients: e.target.value })}
-                error={!!form.recipients.trim() && !recipientsValid(list)}
-                helperText={`Mỗi dòng hoặc cách nhau dấu phẩy, tối đa ${MAX_RECIPIENTS} địa chỉ. Một thư gửi tới tất cả. Backend cần cấu hình Smtp__*.`}
-              />
+              <>
+                <TextField
+                  label="Người nhận"
+                  multiline
+                  minRows={2}
+                  value={form.recipients}
+                  onChange={(e) => setForm({ ...form, recipients: e.target.value })}
+                  error={!!form.recipients.trim() && !recipientsValid(list)}
+                  helperText={`Mỗi dòng hoặc cách nhau dấu phẩy, tối đa ${MAX_RECIPIENTS} địa chỉ. Một thư gửi tới tất cả. Backend cần cấu hình Smtp__*.`}
+                />
+                <EmailTemplateFields
+                  value={form.template}
+                  onChange={(template) => setForm({ ...form, template })}
+                />
+              </>
             )}
 
             {form.kind === 'webhook' && (

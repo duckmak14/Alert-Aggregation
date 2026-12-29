@@ -1,7 +1,7 @@
 # Plan — Mẫu email sửa được trên giao diện cho từng Destination
 
 Nhánh code: `feat/email-template`. Mức **Vừa**: không migration, không đổi định tuyến / vòng đời / quyền.
-**Chưa code cho tới khi duyệt.**
+Đã duyệt 29/12/2026, dùng mặc định cho mọi câu hỏi ở mục 9.
 
 ## 1. Mục tiêu và phạm vi
 

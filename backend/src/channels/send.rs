@@ -3,6 +3,7 @@
 //! Lỗi được phân loại `Fatal` (cấu hình sai, dừng thử) / `Transient` (mạng, 5xx, 429: thử lại). Không log URL, secret,
 //! mật khẩu SMTP.
 use crate::channels::crypto;
+use crate::channels::template::{self, Details, Template};
 use crate::config::{ChannelsConfig, SmtpConfig, SmtpTls};
 use crate::messenger::render::escape;
 use chrono::{DateTime, Utc};
@@ -64,10 +65,30 @@ fn event_label(event: &str) -> &'static str {
     }
 }
 
+fn group_url(group: &GroupInfo, public_url: Option<&str>) -> Option<String> {
+    public_url.map(|base| format!("{base}/dashboard/alerts/{}", group.id))
+}
+
+/// Thay tiêu đề và nội dung thư mặc định bằng mẫu riêng của Destination.
+pub fn apply_template(
+    message: &mut Message,
+    template: &Template,
+    group: &GroupInfo,
+    details: &Details,
+    event: &str,
+    public_url: Option<&str>,
+    at: DateTime<Utc>,
+) -> Result<(), String> {
+    let url = group_url(group, public_url);
+    let vars = template::vars(group, details, event, url.as_deref(), at);
+    (message.subject, message.text, message.html) = template.render(&vars)?;
+    Ok(())
+}
+
 /// Dựng tin gửi cho một sự kiện. `event` là `opened` | `severity_raised` | `resolved` | `test`.
 pub fn build(group: &GroupInfo, event: &str, public_url: Option<&str>, at: DateTime<Utc>) -> Message {
     let label = event_label(event);
-    let url = public_url.map(|base| format!("{base}/dashboard/alerts/{}", group.id));
+    let url = group_url(group, public_url);
     let severity = group.severity.to_uppercase();
     let subject = format!("[{severity}] #{} {} — {label}", group.number, group.title);
     let owner = group.owner.as_deref().unwrap_or("chưa ai nhận");
