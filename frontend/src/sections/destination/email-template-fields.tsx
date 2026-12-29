@@ -1,10 +1,8 @@
 import { useRef, useState } from 'react';
 
 import Box from '@mui/material/Box';
-import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Button from '@mui/material/Button';
-import Tooltip from '@mui/material/Tooltip';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -14,21 +12,16 @@ import { errorMessage, previewEmail } from 'src/api/alerting';
 import { useSnackbar } from 'src/components/snackbar';
 import { ConfirmDialog } from 'src/components/custom-dialog';
 
-import type { EmailEvent, EmailPreview, EmailTemplate } from 'src/types/alerting';
+import type { EmailPreview, PreviewEvent, EmailTemplate } from 'src/types/alerting';
 
-import { isEdited, presetOf, PresetKey, EMAIL_PRESETS, insertVariable, EMAIL_VARIABLES } from './email-templates';
+import { VariableChips } from './variable-chips';
+import { isEdited, presetOf, PresetKey, EMAIL_PRESETS, insertVariable, PREVIEW_EVENTS } from './email-templates';
 
 // ----------------------------------------------------------------------
 
 /** Khớp giới hạn của backend. */
 const MAX_SUBJECT = 200;
 const MAX_BODY = 5000;
-
-const EVENTS: Record<EmailEvent, string> = {
-  opened: 'Mở',
-  severity_raised: 'Tăng mức',
-  resolved: 'Đã xử lý',
-};
 
 type Props = {
   /** `null` = mẫu mặc định của hệ thống. */
@@ -43,7 +36,7 @@ export function EmailTemplateFields({ value, onChange }: Props) {
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   /** Ô được chọn gần nhất: biến được chèn vào đó. */
   const [target, setTarget] = useState<keyof EmailTemplate>('body');
-  const [event, setEvent] = useState<EmailEvent>('opened');
+  const [event, setEvent] = useState<PreviewEvent>('opened');
   const [preview, setPreview] = useState<EmailPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState<PresetKey | 'default' | null>(null);
@@ -126,25 +119,7 @@ export function EmailTemplateFields({ value, onChange }: Props) {
             slotProps={{ htmlInput: { maxLength: MAX_BODY } }}
           />
 
-          <div>
-            <Typography variant="caption" component="div" sx={{ color: 'text.secondary', mb: 1 }}>
-              Bấm để chèn biến vào {target === 'subject' ? 'tiêu đề' : 'nội dung'}:
-            </Typography>
-            <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.75 }}>
-              {EMAIL_VARIABLES.map((v) => (
-                <Tooltip key={v.name} title={`{{${v.name}}}`}>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={v.label}
-                    onClick={() => insert(v.name)}
-                    // Giữ con trỏ và đoạn đang chọn trong ô soạn.
-                    onMouseDown={(e) => e.preventDefault()}
-                  />
-                </Tooltip>
-              ))}
-            </Stack>
-          </div>
+          <VariableChips target={target === 'subject' ? 'tiêu đề' : 'nội dung'} onInsert={insert} />
 
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
             <TextField
@@ -154,13 +129,13 @@ export function EmailTemplateFields({ value, onChange }: Props) {
               value={event}
               onChange={(e) => {
                 setPreview(null);
-                setEvent(e.target.value as EmailEvent);
+                setEvent(e.target.value as PreviewEvent);
               }}
               sx={{ minWidth: 140 }}
             >
-              {(Object.keys(EVENTS) as EmailEvent[]).map((key) => (
+              {(Object.keys(PREVIEW_EVENTS) as PreviewEvent[]).map((key) => (
                 <MenuItem key={key} value={key}>
-                  {EVENTS[key]}
+                  {PREVIEW_EVENTS[key]}
                 </MenuItem>
               ))}
             </TextField>

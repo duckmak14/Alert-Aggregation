@@ -1,5 +1,7 @@
-//! Mẫu email riêng của Destination (`config.template`): tiêu đề và nội dung chữ thuần có biến `{{ten_bien}}`.
-//! Xem `design/plans/email-template.md`.
+//! Mẫu riêng của Destination (`config.template`), có biến `{{ten_bien}}`. Xem `design/plans/email-template.md`.
+//! - Email (`Template`): tiêu đề và nội dung chữ thuần.
+//! - Webhook (`JsonTemplate`): body JSON tự soạn. Biến chỉ thay bên trong chuỗi của JSON đã phân tích, nên giá trị từ alert
+//!   không làm hỏng cấu trúc JSON.
 //!
 //! - Thay biến một lượt: giá trị (đến từ alert) có chứa `{{...}}` không bị thay tiếp.
 //! - Bản HTML do app dựng từ chữ thuần, escape toàn bộ; mẫu và alert không chèn được thẻ HTML.
@@ -11,11 +13,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json as DbJson;
 use sqlx::PgPool;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const MAX_SUBJECT: usize = 200;
 const MAX_BODY: usize = 5000;
+const MAX_JSON: usize = 10_000;
 /// Số alert liệt kê trong `{{alerts}}`.
 const MAX_ALERTS: usize = 20;
 /// Số alert đọc để lấy nguồn / cluster / namespace.
@@ -24,13 +28,18 @@ const MAX_READ: i64 = 200;
 const MAX_VALUE: usize = 500;
 const EMPTY: &str = "—";
 
-/// Biến dùng được trong mẫu. Danh sách trên web: `frontend/src/sections/destination/email-templates.ts`.
-const VARS: [&str; 17] = [
+/// `{{label.<tên>}}`: giá trị của một label trong các alert của nhóm (gồm Static label của Integration).
+const LABEL: &str = "label.";
+
+/// Biến dùng được trong mẫu, ngoài `label.*`. Danh sách trên web: `frontend/src/sections/destination/email-templates.ts`.
+const VARS: [&str; 19] = [
     "number",
     "title",
     "event",
+    "event_code",
     "severity",
     "status",
+    "status_code",
     "route",
     "owner",
     "firing_count",
@@ -70,7 +79,7 @@ fn parse(text: &str) -> Result<Vec<Part<'_>>, String> {
             .find("}}")
             .ok_or_else(|| "Có `{{` chưa đóng bằng `}}`.".to_owned())?;
         let name = after[..end].trim();
-        if !VARS.contains(&name) {
+        if !VARS.contains(&name) && !name.strip_prefix(LABEL).is_some_and(is_label_name) {
             return Err(format!("Biến không tồn tại: {{{{{}}}}}.", clip(name, 50)));
         }
         parts.push(Part::Var(name));
@@ -80,6 +89,78 @@ fn parse(text: &str) -> Result<Vec<Part<'_>>, String> {
         parts.push(Part::Text(rest));
     }
     Ok(parts)
+}
+
+/// Tên label theo quy tắc của Prometheus.
+fn is_label_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Body JSON tự soạn của webhook. Lưu nguyên văn chữ Admin gõ để giữ cách trình bày.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JsonTemplate {
+    pub body: String,
+}
+
+impl JsonTemplate {
+    pub fn checked(body: &str) -> Result<Self, String> {
+        let body = body.replace("\r\n", "\n").trim().to_owned();
+        if body.is_empty() || body.chars().count() > MAX_JSON {
+            return Err(format!("Body từ 1 đến {MAX_JSON} ký tự."));
+        }
+        let value: Value = serde_json::from_str(&body)
+            .map_err(|e| format!("Body không phải JSON hợp lệ (dòng {}, cột {}).", e.line(), e.column()))?;
+        if !value.is_object() && !value.is_array() {
+            return Err("Body phải là object hoặc mảng JSON.".to_owned());
+        }
+        check_json(&value).map_err(|e| format!("Body: {e}"))?;
+        Ok(Self { body })
+    }
+
+    /// Từ JSON `{ body }`.
+    pub fn from_value(raw: &Value) -> Result<Self, String> {
+        let template: JsonTemplate =
+            serde_json::from_value(raw.clone()).map_err(|_| "Mẫu webhook cần `body` dạng chuỗi.".to_owned())?;
+        Self::checked(&template.body)
+    }
+
+    pub fn render(&self, vars: &Vars) -> Result<Value, String> {
+        let mut value: Value =
+            serde_json::from_str(&self.body).map_err(|_| "Body không phải JSON hợp lệ.".to_owned())?;
+        fill_json(&mut value, vars)?;
+        Ok(value)
+    }
+}
+
+fn check_json(value: &Value) -> Result<(), String> {
+    match value {
+        Value::String(text) => parse(text).map(|_| ()),
+        Value::Array(items) => items.iter().try_for_each(check_json),
+        Value::Object(map) => map.iter().try_for_each(|(key, item)| {
+            if key.contains("{{") {
+                return Err("biến chỉ dùng được trong giá trị, không dùng trong tên trường.".to_owned());
+            }
+            check_json(item)
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Trường chỉ gồm một biến không có giá trị thì là chuỗi rỗng (máy nhận dễ kiểm hơn `—`).
+fn fill_json(value: &mut Value, vars: &Vars) -> Result<(), String> {
+    match value {
+        Value::String(text) => {
+            let parts = parse(text)?;
+            let filled: String = parts.iter().map(|p| vars.text(p)).collect();
+            let missing = matches!(parts.as_slice(), [Part::Var(_)]) && filled == EMPTY;
+            *text = if missing { String::new() } else { filled };
+            Ok(())
+        }
+        Value::Array(items) => items.iter_mut().try_for_each(|v| fill_json(v, vars)),
+        Value::Object(map) => map.values_mut().try_for_each(|v| fill_json(v, vars)),
+        _ => Ok(()),
+    }
 }
 
 impl Template {
@@ -113,13 +194,13 @@ impl Template {
         let mut html = String::new();
         for part in parse(&self.body)? {
             let value = vars.text(&part);
-            text.push_str(value);
+            text.push_str(&value);
             match part {
                 Part::Var("url") if value != EMPTY => {
-                    let url = escape(value);
+                    let url = escape(&value);
                     html.push_str(&format!("<a href=\"{url}\">{url}</a>"));
                 }
-                _ => html.push_str(&escape(value).replace('\n', "<br>\n")),
+                _ => html.push_str(&escape(&value).replace('\n', "<br>\n")),
             }
         }
         text.push('\n');
@@ -128,18 +209,31 @@ impl Template {
 }
 
 /// Giá trị của các biến cho một thư.
-pub struct Vars(BTreeMap<&'static str, String>);
+pub struct Vars {
+    fixed: BTreeMap<&'static str, String>,
+    labels: BTreeMap<String, String>,
+    sample: bool,
+}
 
 impl Vars {
-    fn text<'a>(&'a self, part: &Part<'a>) -> &'a str {
-        match part {
-            Part::Text(text) => text,
-            Part::Var(name) => self.0.get(name).map_or(EMPTY, String::as_str),
+    fn text<'a>(&'a self, part: &Part<'a>) -> Cow<'a, str> {
+        let name = match part {
+            Part::Text(text) => return Cow::Borrowed(text),
+            Part::Var(name) => *name,
+        };
+        let Some(label) = name.strip_prefix(LABEL) else {
+            return Cow::Borrowed(self.fixed.get(name).map_or(EMPTY, String::as_str));
+        };
+        match self.labels.get(label) {
+            Some(value) => Cow::Borrowed(value),
+            // Dữ liệu mẫu không biết label của người dùng: hiện tên label thay cho giá trị.
+            None if self.sample => Cow::Owned(format!("(label {label})")),
+            None => Cow::Borrowed(EMPTY),
         }
     }
 }
 
-/// Phần của nhóm chỉ mẫu riêng cần (thư mặc định không đọc).
+/// Phần của nhóm chỉ mẫu riêng cần (tin mặc định không đọc).
 pub struct Details {
     pub created_at: DateTime<Utc>,
     pub resolved_at: Option<DateTime<Utc>>,
@@ -147,6 +241,8 @@ pub struct Details {
     pub alerts: Vec<AlertInfo>,
     /// Tổng số alert trước khi cắt.
     pub total: usize,
+    /// Dữ liệu mẫu (xem trước, gửi thử).
+    pub sample: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -195,6 +291,7 @@ pub async fn load(pool: &PgPool, group_id: Uuid) -> sqlx::Result<Option<Details>
         resolved_at,
         alerts,
         total: usize::try_from(total).unwrap_or_default(),
+        sample: false,
     }))
 }
 
@@ -232,13 +329,28 @@ pub fn vars(group: &GroupInfo, details: &Details, event: &str, url: Option<&str>
             .collect();
         filled(Some(&values.into_iter().collect::<Vec<_>>().join(", ")))
     };
+    let mut labels: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for (name, value) in details.alerts.iter().flat_map(|a| a.labels.iter()) {
+        if !value.trim().is_empty() {
+            labels.entry(name.clone()).or_default().insert(value.trim());
+        }
+    }
+    let labels = labels
+        .into_iter()
+        .map(|(name, values)| {
+            let joined = values.into_iter().collect::<Vec<_>>().join(", ");
+            (name, clip(&joined, MAX_VALUE))
+        })
+        .collect();
     let summary = details.alerts.iter().find_map(|a| a.annotations.get("summary"));
-    Vars(BTreeMap::from([
+    let fixed = BTreeMap::from([
         ("number", group.number.to_string()),
         ("title", filled(Some(&group.title))),
         ("event", event_text(event).to_owned()),
+        ("event_code", event.to_owned()),
         ("severity", group.severity.to_uppercase()),
         ("status", status_text(&group.status).to_owned()),
+        ("status_code", group.status.clone()),
         ("route", filled(group.route.as_deref())),
         (
             "owner",
@@ -260,7 +372,12 @@ pub fn vars(group: &GroupInfo, details: &Details, event: &str, url: Option<&str>
         ("summary", filled(summary.map(String::as_str))),
         ("alerts", alerts_text(details)),
         ("url", url.unwrap_or(EMPTY).to_owned()),
-    ]))
+    ]);
+    Vars {
+        fixed,
+        labels,
+        sample: details.sample,
+    }
 }
 
 fn cluster(alert: &AlertInfo) -> Option<&str> {
@@ -364,6 +481,7 @@ pub fn sample(event: &str, now: DateTime<Utc>) -> (GroupInfo, Details) {
         resolved_at: resolved.then_some(now),
         total: alerts.len(),
         alerts,
+        sample: true,
     };
     (group, details)
 }
@@ -400,9 +518,9 @@ mod tests {
         let (g, d) = sample("resolved", now());
         let vars = vars(&g, &d, "resolved", Some("u"), now());
         for name in VARS {
-            assert!(vars.0.get(name).is_some_and(|v| v != EMPTY), "{name}");
+            assert!(vars.fixed.get(name).is_some_and(|v| v != EMPTY), "{name}");
         }
-        assert_eq!(vars.0.len(), VARS.len());
+        assert_eq!(vars.fixed.len(), VARS.len());
     }
 
     #[test]
@@ -458,6 +576,54 @@ mod tests {
         let (_, text, html) = t.render(&vars).unwrap();
         assert_eq!(text, "—|—|—|—|—\n");
         assert!(!html.contains("<a "));
+    }
+
+    #[test]
+    fn labels_come_from_alerts() {
+        let (g, mut d) = sample("opened", now());
+        let t = Template::checked("[{{label.system}}] {{label.cluster}}", "x").unwrap();
+        let subject = |d: &Details| t.render(&vars(&g, d, "opened", None, now())).unwrap().0;
+        assert_eq!(subject(&d), "[(label system)] ocp-prod");
+        d.sample = false;
+        assert_eq!(subject(&d), "[—] ocp-prod");
+        for (i, name) in ["Core", "CRM"].iter().enumerate() {
+            d.alerts[i].labels.insert("system".to_owned(), (*name).to_owned());
+        }
+        assert_eq!(subject(&d), "[CRM, Core] ocp-prod");
+        for bad in ["{{label.}}", "{{label.a-b}}", "{{label.1a}}", "{{labels.a}}"] {
+            assert!(Template::checked(bad, "x").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn json_template_rejects_bad_body() {
+        let err = |b: &str| JsonTemplate::checked(b).unwrap_err();
+        assert!(err("{\"a\": }").contains("dòng 1"));
+        assert!(err("\"{{title}}\"").contains("object"));
+        assert!(err("{\"a\": [\"{{sai}}\"]}").contains("{{sai}}"));
+        assert!(err("{\"{{title}}\": 1}").contains("tên trường"));
+        assert!(err("{\"a\": \"{{title\"}").contains("chưa đóng"));
+        assert!(err(" ").contains("Body từ 1"));
+        assert!(JsonTemplate::from_value(&serde_json::json!({ "body": {} })).is_err());
+    }
+
+    #[test]
+    fn json_values_cannot_break_structure() {
+        let (mut g, mut d) = sample("opened", now());
+        g.title = "a\", \"admin\": true, \"b\": \"\n\\ {{owner}}".to_owned();
+        g.route = None;
+        d.sample = false;
+        let t = JsonTemplate::checked(
+            r#"{"t":"{{title}}","n":5,"ok":true,"list":["{{event_code}}",{"s":"{{status_code}}"}],"r":"{{route}}","x":"[{{route}}]"}"#,
+        )
+        .unwrap();
+        let out = t.render(&vars(&g, &d, "opened", None, now())).unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!({
+                "t": g.title, "n": 5, "ok": true, "list": ["opened", { "s": "firing" }], "r": "", "x": "[—]"
+            })
+        );
     }
 
     #[test]

@@ -75,6 +75,7 @@ pub fn app(state: AppState) -> NormalizePath<Router> {
             patch(destinations::update).delete(destinations::remove),
         )
         .route("/destinations/email-preview", post(destinations::email_preview))
+        .route("/destinations/webhook-preview", post(destinations::webhook_preview))
         .route("/destinations/{id}/test", post(destinations::test))
         .route("/destinations/{id}/retry-failed", post(destinations::retry_failed))
         .route("/oncall/schedules", get(oncall::list).post(oncall::create))

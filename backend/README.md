@@ -54,10 +54,11 @@ Thiết kế đầy đủ: [design/L1.md](../design/L1.md).
 | POST | `/api/routes/test` | `{ labels }` → Route, Group key, tiêu đề |
 | GET | `/api/snapshots`, `/api/snapshots/{id}` | body webhook nguyên văn |
 | POST | `/api/snapshots/{id}/replay` | Admin, xử lý lại |
-| GET / POST | `/api/destinations` | GET khi đăng nhập (trả `kind`, `hasSecret`, `failedDeliveries`, `lastError`, `activeStorm`; `config` chỉ trả cho Admin, người dùng thường nhận `null`). POST (Admin) `{ name, kind?, enabled?, minSeverity?, ... }`, `kind` mặc định `telegram`, không đổi sau khi tạo: `telegram` `{ chatId, messageThreadId?, stormThreshold?, stormWindowMinutes? }`; `email` `{ config: { to: [...], template? } }` (tối đa 10 địa chỉ, cần `Smtp__*`; `template` = `{ subject, body }`, xem mục Mẫu email); `webhook` `{ config: { url }, secret? }` (`https://`, `http://` chỉ khi `Channels__AllowHttp=true`; `secret` cần `Channels__Secret`); `msteams` `{ config: { url } }` (URL flow Workflows, mã hoá bằng `Channels__Secret`, không bao giờ trả lại). `minSeverity`: `info` mặc định \| `warning` \| `critical` |
-| PATCH / DELETE | `/api/destinations/{id}` | Admin. PATCH như POST; gửi `kind` khác loại đang có → 400; `config` không gửi = giữ; email gửi `config` không có `template` = giữ mẫu cũ, `template: null` = về mẫu mặc định; `secret` (webhook): không gửi = giữ, `null` / `""` = xoá, chuỗi = đặt mới. Telegram hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`. DELETE trả 409 khi Route còn dùng |
+| GET / POST | `/api/destinations` | GET khi đăng nhập (trả `kind`, `hasSecret`, `failedDeliveries`, `lastError`, `activeStorm`; `config` chỉ trả cho Admin, người dùng thường nhận `null`). POST (Admin) `{ name, kind?, enabled?, minSeverity?, ... }`, `kind` mặc định `telegram`, không đổi sau khi tạo: `telegram` `{ chatId, messageThreadId?, stormThreshold?, stormWindowMinutes? }`; `email` `{ config: { to: [...], template? } }` (tối đa 10 địa chỉ, cần `Smtp__*`; `template` = `{ subject, body }`, xem mục Mẫu email); `webhook` `{ config: { url, template? }, secret? }` (`template` = `{ body }`, chuỗi JSON tự soạn; `https://`, `http://` chỉ khi `Channels__AllowHttp=true`; `secret` cần `Channels__Secret`); `msteams` `{ config: { url } }` (URL flow Workflows, mã hoá bằng `Channels__Secret`, không bao giờ trả lại). `minSeverity`: `info` mặc định \| `warning` \| `critical` |
+| PATCH / DELETE | `/api/destinations/{id}` | Admin. PATCH như POST; gửi `kind` khác loại đang có → 400; `config` không gửi = giữ; email / webhook gửi `config` không có `template` = giữ mẫu cũ, `template: null` = về mẫu mặc định; `secret` (webhook): không gửi = giữ, `null` / `""` = xoá, chuỗi = đặt mới. Telegram hạ `minSeverity` thì gửi bù tin gốc cho nhóm đang mở nay đủ mức, trả thêm `attachedGroups`. DELETE trả 409 khi Route còn dùng |
 | POST | `/api/destinations/{id}/test` · `/retry-failed` | Admin. Gửi tin thử ngay, kể cả Destination đang tắt (Telegram cần `Telegram__BotToken`, thành công thì mở lại tin bị chặn); lỗi gửi trả về trong `message`. `/retry-failed`: đưa mọi lần gửi `failed` (loại gửi theo sự kiện) về hàng đợi → `{ requeued }` |
 | POST | `/api/destinations/email-preview` | Admin. `{ subject, body, event }` (`opened` / `severity_raised` / `resolved`) → `{ subject, text, html }` dựng bằng dữ liệu mẫu, không gửi thư |
+| POST | `/api/destinations/webhook-preview` | Admin. `{ body, event }` (`body: null` = body mặc định) → `{ body }` là JSON sẽ gửi, dựng bằng dữ liệu mẫu, không gọi URL nào |
 | GET | `/api/alert-groups/{id}/deliveries` | Lần gửi Email / Webhook / Teams của nhóm, cũ trước: `{ id, destinationId, destination, kind, event, status, attempts, lastError, createdAt, sentAt }` |
 | GET / POST | `/api/oncall/schedules` | GET khi đăng nhập (kèm `current`, `next`, `members`, `routes`); POST (Admin) `{ name, memberIds, shiftDays?, handoffTime?, startDate? }` |
 | PATCH / DELETE | `/api/oncall/schedules/{id}` | Admin; DELETE trả 409 khi Route còn dùng |
@@ -117,7 +118,7 @@ dùng Incident đang mở duy nhất của chat). Bot ở privacy mode vẫn nh�
 Tạo trên web (Destinations, chọn loại), gắn vào Route như Destination Telegram. Gửi khi nhóm mở / mở lại, tăng mức,
 resolve (chỉ Destination đã từng được báo); worker nền thử lại lỗi tạm (mạng, 5xx, 429, SMTP 4xx) tối đa 6 lần, lỗi cấu hình
 (4xx, SMTP 5xx) đánh dấu `failed` ngay. Không có tin sống, nút bấm, tóm tắt bão hay tin Incident (chỉ Telegram).
-- Webhook: POST JSON v1, ký `X-AA-Signature: sha256=HMAC(secret, X-AA-Timestamp + "." + body)` khi có secret.
+- Webhook: POST JSON v1 (hoặc body tự soạn, xem dưới), ký `X-AA-Signature: sha256=HMAC(secret, X-AA-Timestamp + "." + body)` khi có secret.
 - MS Teams: trong channel Teams chọn Workflows → mẫu "Post to a channel when a webhook request is received", chép URL
   HTTP POST vào Destination. Backend POST Adaptive Card 1.4 (tiêu đề theo mức, các trường của nhóm, nút mở web khi có
   `PublicUrl`). Ai có URL là post được vào channel: URL được mã hoá, không trả ra API — cần `Channels__Secret`.
@@ -144,7 +145,9 @@ Mẫu là chữ thuần, biến viết `{{ten_bien}}`; không có điều kiện
 | Biến | Giá trị |
 |---|---|
 | `number`, `title` | Số và tên nhóm |
-| `event` | mở / tăng mức / đã xử lý |
+| `event` | mở / tăng mức / đã xử lý / tin thử |
+| `event_code`, `status_code` | Mã cho máy đọc: `opened` / `severity_raised` / `resolved` / `test`; `firing` / `acknowledged` / `snoozed` / `resolved` |
+| `label.<tên>` | Giá trị của label đó trong các alert của nhóm, gồm Static label của Integration; nhiều giá trị khác nhau thì nối bằng dấu phẩy |
 | `severity`, `status` | Mức (chữ hoa); đang xảy ra / đang xử lý / tạm hoãn / đã xử lý |
 | `route`, `owner`, `firing_count` | Route, người nhận xử lý, số alert đang firing |
 | `integrations`, `clusters`, `namespaces` | Các giá trị khác nhau trong nhóm. Cluster lấy từ label `ocp_cluster`, không có thì `cluster` |
@@ -155,6 +158,45 @@ Mẫu là chữ thuần, biến viết `{{ten_bien}}`; không có điều kiện
 
 Không có giá trị thì hiện `—`. **Gửi thử** dùng mẫu đã lưu với dữ liệu mẫu, tiêu đề có `[Tin thử]`. Mẫu trong DB bị hỏng thì gửi bằng mẫu mặc
 định và ghi log cảnh báo.
+
+**Tiêu đề theo từng hệ thống:** đặt Static label cho mỗi Integration, vd. `system=Core Banking`, rồi dùng chung một tiêu đề
+`[{{label.system}}] {{title}} - {{event}}`. Static label chỉ gắn vào alert nhận sau khi đặt.
+Thêm label đó vào **Group key** của Route (vd. `alertname, system`): Route chỉ gom theo `alertname` thì hai hệ thống cùng tên alert nằm
+chung một nhóm, chỉ có một tin và biến hiện cả hai giá trị.
+
+### Body riêng cho từng Destination Webhook
+
+Body mặc định:
+
+```json
+{
+  "version": 1,
+  "event": "opened",
+  "occurredAt": "2026-12-29T05:10:00+00:00",
+  "group": {
+    "number": 128, "title": "DiskFull", "status": "firing", "severity": "critical", "route": "Production",
+    "owner": null, "firingCount": 2, "url": "https://<PublicUrl>/dashboard/alerts/<id>"
+  }
+}
+```
+
+Chọn **Mẫu body → Tự soạn** để đổi, vd.:
+
+```json
+{
+  "event": "{{event_code}}",
+  "title": "[{{label.system}}] {{title}} - {{event}}",
+  "severity": "{{severity}}",
+  "description": "{{summary}}\n{{alerts}}",
+  "link": "{{url}}"
+}
+```
+
+- Body là object hoặc mảng JSON, tối đa 10000 ký tự. Biến (cùng bảng ở trên) chỉ đặt trong chuỗi, không đặt trong tên trường; mọi biến
+  ra dạng chuỗi, kể cả số.
+- Trường chỉ gồm một biến không có giá trị thì là `""`; biến nằm giữa chữ khác thì hiện `—`.
+- **Gửi thử** gửi dữ liệu mẫu tới URL thật, với `event` = `tin thử`, `event_code` = `test`. Body không có hai biến này thì bên nhận không phân
+  biệt được tin thử.
 
 ## Silence sync (L2 giai đoạn 3)
 

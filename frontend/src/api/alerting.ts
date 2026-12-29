@@ -16,11 +16,11 @@ import type {
   UserOption,
   AlertGroup,
   AuditEntry,
-  EmailEvent,
   Postmortem,
   Destination,
   Integration,
   EmailPreview,
+  PreviewEvent,
   OncallShifts,
   GroupCommand,
   EmailTemplate,
@@ -30,6 +30,7 @@ import type {
   OncallSchedule,
   OncallOverride,
   DestinationKind,
+  WebhookTemplate,
   IncidentDetails,
   CreatedApiToken,
   RouteTestResult,
@@ -413,10 +414,10 @@ export type DestinationInput = {
   chatId: number;
   messageThreadId: number | null;
   /**
-   * email: `{ to, template }` (`template: null` = mẫu mặc định); webhook / msteams: `{ url }`.
+   * email: `{ to, template }` (`template: null` = mẫu mặc định); webhook: `{ url, template }`; msteams: `{ url }`.
    * Không gửi = giữ nguyên (URL Teams không bao giờ trả về).
    */
-  config: { to?: string[]; template?: EmailTemplate | null; url?: string };
+  config: { to?: string[]; template?: EmailTemplate | WebhookTemplate | null; url?: string };
   /** Chỉ webhook. `undefined` = giữ; `null` = xoá; chuỗi = đặt mới. */
   secret?: string | null;
   enabled: boolean;
@@ -443,8 +444,14 @@ export async function testDestination(id: string) {
 }
 
 /** Dựng thử mẫu email bằng dữ liệu mẫu; không gửi thư. */
-export async function previewEmail(input: EmailTemplate & { event: EmailEvent }) {
+export async function previewEmail(input: EmailTemplate & { event: PreviewEvent }) {
   const res = await axios.post<EmailPreview>(endpoints.destinations.emailPreview, input);
+  return res.data;
+}
+
+/** JSON webhook sẽ gửi, dựng bằng dữ liệu mẫu; `body: null` = body mặc định. Không gọi URL nào. */
+export async function previewWebhook(input: { body: string | null; event: PreviewEvent }) {
+  const res = await axios.post<{ body: unknown }>(endpoints.destinations.webhookPreview, input);
   return res.data;
 }
 
