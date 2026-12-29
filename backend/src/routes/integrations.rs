@@ -31,7 +31,9 @@ pub struct IntegrationDto {
     enabled: bool,
     last_received_at: Option<DateTime<Utc>>,
     last_heartbeat_at: Option<DateTime<Utc>>,
-    /// live | lost | unknown
+    /// Tắt = không báo `HeartbeatLost`, không có trong `/metrics`; vẫn nhận alert như thường.
+    heartbeat_monitored: bool,
+    /// live | lost | unknown | off (không theo dõi)
     heartbeat: String,
     created_at: DateTime<Utc>,
     firing_alerts: i64,
@@ -62,8 +64,9 @@ impl IntegrationDto {
 /// Heartbeat "lost" khi không nhận Watchdog trong 5 phút.
 // Chỉ ghép với hằng số và literal (tham số luôn đi qua `bind`), nên bọc `AssertSqlSafe` an toàn.
 const SELECT_INTEGRATION: &str = "SELECT i.id, i.name, i.kind, i.cluster, i.environment, i.description, \
-     i.static_labels, i.enabled, i.last_received_at, i.last_heartbeat_at, \
-     CASE WHEN i.last_heartbeat_at IS NULL THEN 'unknown' \
+     i.static_labels, i.enabled, i.last_received_at, i.last_heartbeat_at, i.heartbeat_monitored, \
+     CASE WHEN NOT i.heartbeat_monitored THEN 'off' \
+          WHEN i.last_heartbeat_at IS NULL THEN 'unknown' \
           WHEN i.last_heartbeat_at > now() - make_interval(mins => 5) THEN 'live' ELSE 'lost' END AS heartbeat, \
      i.created_at, \
      (SELECT COUNT(*) FROM alerts a WHERE a.integration_id = i.id AND a.status = 'firing') AS firing_alerts, \
@@ -108,6 +111,8 @@ pub struct CreateIntegration {
     environment: Option<String>,
     description: Option<String>,
     static_labels: Option<Labels>,
+    /// Không gửi = theo dõi.
+    heartbeat_monitored: Option<bool>,
     alertmanager_url: Option<String>,
     alertmanager_auth: Option<String>,
     alertmanager_token_key: Option<String>,
@@ -196,8 +201,8 @@ pub async fn create(
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO integrations (id, name, kind, cluster, environment, description, static_labels, token_hash, \
-           alertmanager_url, alertmanager_auth, alertmanager_token_key) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+           alertmanager_url, alertmanager_auth, alertmanager_token_key, heartbeat_monitored) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
     .bind(&name)
@@ -210,6 +215,7 @@ pub async fn create(
     .bind(am_url)
     .bind(am_auth)
     .bind(am_key)
+    .bind(body.heartbeat_monitored.unwrap_or(true))
     .execute(&mut *tx)
     .await?;
 
@@ -234,6 +240,7 @@ pub struct UpdateIntegration {
     description: Option<String>,
     static_labels: Option<Labels>,
     enabled: Option<bool>,
+    heartbeat_monitored: Option<bool>,
     /// Chuỗi rỗng = bỏ cấu hình.
     alertmanager_url: Option<String>,
     alertmanager_auth: Option<String>,
@@ -274,7 +281,7 @@ pub async fn update(
     sqlx::query(
         "UPDATE integrations SET name = $2, kind = $3, cluster = $4, environment = $5, description = $6, \
            static_labels = $7, enabled = $8, alertmanager_url = $9, alertmanager_auth = $10, \
-           alertmanager_token_key = $11 WHERE id = $1",
+           alertmanager_token_key = $11, heartbeat_monitored = $12 WHERE id = $1",
     )
     .bind(id)
     .bind(&name)
@@ -287,6 +294,7 @@ pub async fn update(
     .bind(am_url)
     .bind(am_auth)
     .bind(am_key)
+    .bind(body.heartbeat_monitored.unwrap_or(current.heartbeat_monitored))
     .execute(&mut *tx)
     .await?;
 

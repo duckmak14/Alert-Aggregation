@@ -213,7 +213,8 @@ pub async fn summary(_user: CurrentUser, State(state): State<AppState>) -> AppRe
 
     let by_integration: Vec<IntegrationCount> = sqlx::query_as(
         "SELECT i.id, i.name, i.kind, \
-           CASE WHEN i.last_heartbeat_at IS NULL THEN 'unknown' \
+           CASE WHEN NOT i.heartbeat_monitored THEN 'off' \
+                WHEN i.last_heartbeat_at IS NULL THEN 'unknown' \
                 WHEN i.last_heartbeat_at > now() - interval '5 minutes' THEN 'live' ELSE 'lost' END AS heartbeat, \
            i.last_received_at, \
            (SELECT COUNT(*) FROM alerts a WHERE a.integration_id = i.id AND a.status = 'firing') AS firing_alerts \

@@ -1,7 +1,7 @@
 # Plan — Tuỳ chọn "Theo dõi heartbeat" cho từng Integration
 
 Nhánh code: `feat/heartbeat-option`. Mức **Lớn**: có migration và chạm vòng đời alert nội bộ `HeartbeatLost`.
-**Chưa code cho tới khi duyệt.**
+Đã duyệt 29/12/2026, dùng mặc định cho mọi câu hỏi ở mục 7.
 
 ## 1. Mục tiêu và phạm vi
 
